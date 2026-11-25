@@ -1,14 +1,14 @@
 # 3D-PAWS-Feather-FullStation
 
-Full-station firmware for 3D-PAWS weather stations built around Adafruit Feather M0 boards, with connectivity through Blues Notecard, LoRaWAN, or WiFi.
+Full-station firmware for 3D-PAWS weather stations built around Adafruit Feather M0 & M4 boards, with connectivity through Blues Notecard, LoRaWAN, or WiFi.
 
-This project aims to provide functionality comparable to the [3D-PAWS Particle Full Station](https://github.com/3d-paws/3D-PAWS-Particle-FullStation), adapted for Feather M0 hardware.
+This project aims to provide functionality comparable to the [3D-PAWS Particle Full Station](https://github.com/3d-paws/3D-PAWS-Particle-FullStation), adapted for Feather M0 & M4 hardware.
 
 ## Supported Hardware and Connectivity
 
 | Connectivity | Hardware |
 | --- | --- |
-| Blues Notecard | Adafruit Feather M0 with a [Blues Notecard](https://blues.com/products/notecard/) |
+| Blues Notecard | Adafruit Feather M0 & M4 with a [Blues Notecard](https://blues.com/products/notecard/) |
 | LoRaWAN | [Adafruit Feather M0 with RFM95 LoRa Radio](https://www.adafruit.com/product/3178) |
 | WiFi | [Adafruit Feather M0 WiFi](https://www.adafruit.com/product/3010) |
 
