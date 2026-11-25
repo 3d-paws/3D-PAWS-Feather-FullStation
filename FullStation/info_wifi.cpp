@@ -123,7 +123,7 @@ void INFO_Do_WiFi() {
     sprintf (msg+strlen(msg), "%sgps(", comma);
     if (gps_valid) {
       sprintf (msg+strlen(msg), "lat:%f,lon:%f,alt:%f,sat:%d", 
-        comma, gps_lat, gps_lon, gps_altm, gps_sat);
+        gps_lat, gps_lon, gps_altm, gps_sat);
     }
     sprintf (msg+strlen(msg), ")");
     comma=","; 

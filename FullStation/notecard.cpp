@@ -18,6 +18,7 @@
 #include "include/derived.h"
 #include "include/sensor_rgop.h" 
 #include "include/main.h"
+#include "include/notecard_pi.h"
 #include "include/notecard.h"
 
 /*
@@ -66,11 +67,11 @@ void notecard_restart() {
  *=======================================================================================================================
  */
 bool notecard_hubsync() {
-  Output("NC:HUBSYNC");
+  Output("NC:HS");
 
   J *syncReq = notecard.newRequest("hub.sync");
   if (syncReq == NULL) {
-    Output("NC:New(hub.sync) ERR");
+    Output("NC:HS NEW ERR");
     notecard_exists = false;
     return(false);
   }
@@ -82,11 +83,11 @@ bool notecard_hubsync() {
   // Do not JDelete(syncReq) after this call.
   if (!notecard.sendRequestWithRetry(syncReq, scv.nc_rr)) {
     notecard_exists = false;
-    Output("NC:Send(hub.sync) ERR");
+    Output("NC:HS ERR");
     return(false);
   }
 
-  Output("NC:HUBSYNC OK");
+  Output("NC:HS OK");
   return(true);
 }
 
@@ -105,11 +106,11 @@ bool notecard_hubsync() {
  *=======================================================================================================================
  */
 bool notecard_hubsync_status() {
-  Output("NC:HUBSYNC_STATUS");
+  Output("NC:HSS");
 
   J *statusReq = notecard.newRequest("hub.sync.status");
   if (statusReq == NULL) {
-    Output("NC:New(hub.sync.status) ERR");
+    Output("NC:HSS NEW ERR");
     return(false);
   }
 
@@ -118,7 +119,7 @@ bool notecard_hubsync_status() {
   J *statusRsp = notecard.requestAndResponse(statusReq);
   if (statusRsp == NULL) {
     notecard_exists = false;
-    Output("NC:Send(hub.sync.status) ERR");
+    Output("NC:HSS SEND ERR");
     return(false);
   }
 
@@ -128,7 +129,7 @@ bool notecard_hubsync_status() {
     Output(statusJson);
     JFree(statusJson);
   } else {
-    Output("NC:Print(hub.sync.status) ERR");
+    Output("NC:HSS JSON ERR");
   }
 
   bool apiError = JHasObjectItem(statusRsp, "err");
@@ -137,16 +138,16 @@ bool notecard_hubsync_status() {
   JDelete(statusRsp);
 
   if (apiError) {
-    Output("NC:HUBSYNC_STATUS API ERR");
+    Output("NC:HSS API ERR");
     return(false);
   }
 
   if (syncAlert) {
-    Output("NC:HUBSYNC_STATUS SYNC ALERT");
+    Output("NC:HSS SYNC ALRT");
     return(false);
   }
 
-  Output("NC:HUBSYNC_STATUS READ OK");
+  Output("NC:HSS READ OK");
   return(true);
 }
 
@@ -160,11 +161,11 @@ bool notecard_hubsync_status() {
  *=======================================================================================================================
  */
 bool notecard_wireless_status() {
-  Output("NC:WIRELESS_STATUS");
+  Output("NC:WS");
 
   J *wirelessReq = notecard.newRequest("card.wireless");
   if (wirelessReq == NULL) {
-    Output("NC:New(card.wireless) ERR");
+    Output("NC:WS NEW ERR");
     return(false);
   }
 
@@ -172,7 +173,7 @@ bool notecard_wireless_status() {
   J *wirelessRsp = notecard.requestAndResponse(wirelessReq);
   if (wirelessRsp == NULL) {
     notecard_exists = false;
-    Output("NC:Send(card.wireless) ERR");
+    Output("NC:WS SEND ERR");
     return(false);
   }
 
@@ -181,7 +182,7 @@ bool notecard_wireless_status() {
   char *wirelessJson = JPrintUnformatted(wirelessRsp);
   if (wirelessJson == NULL) {
     JDelete(wirelessRsp);
-    Output("NC:Print(card.wireless) ERR");
+    Output("NC:WS JSON ERR");
     return(false);
   }
 
@@ -193,11 +194,11 @@ bool notecard_wireless_status() {
   JDelete(wirelessRsp);
 
   if (apiError) {
-    Output("NC:WIRELESS_STATUS API ERR");
+    Output("NC:WS API ERR");
     return(false);
   }
 
-  Output("NC:WIRELESS_STATUS READ OK");
+  Output("NC:WS READ OK");
   return(true);
 }
 
@@ -210,11 +211,11 @@ bool notecard_wireless_status() {
  *=======================================================================================================================
  */
 bool notecard_wifi_status() {
-  Output("NC:WIFI_STATUS");
+  Output("NC:WFS");
 
   J *wifiReq = notecard.newRequest("card.wifi");
   if (wifiReq == NULL) {
-    Output("NC:New(card.wifi) ERR");
+    Output("NC:WFS NEW ERR");
     return(false);
   }
 
@@ -222,7 +223,7 @@ bool notecard_wifi_status() {
   J *wifiRsp = notecard.requestAndResponse(wifiReq);
   if (wifiRsp == NULL) {
     notecard_exists = false;
-    Output("NC:Send(card.wifi) ERR");
+    Output("NC:WFS SEND ERR");
     return(false);
   }
 
@@ -231,7 +232,7 @@ bool notecard_wifi_status() {
   char *wifiJson = JPrintUnformatted(wifiRsp);
   if (wifiJson == NULL) {
     JDelete(wifiRsp);
-    Output("NC:Print(card.wifi) ERR");
+    Output("NC:WFS JSON ERR");
     return(false);
   }
 
@@ -243,11 +244,11 @@ bool notecard_wifi_status() {
   JDelete(wifiRsp);
 
   if (apiError) {
-    Output("NC:WIFI_STATUS API ERR");
+    Output("NC:WFS API ERR");
     return(false);
   }
 
-  Output("NC:WIFI_STATUS READ OK");
+  Output("NC:WFS READ OK");
   return(true);
 }
 
@@ -393,8 +394,6 @@ void nc_add_template_body(J *body) {
     JAddNumberToObject(body, "mslp", 14.1);
   }
 
-
-
   // Tinovi Soil Moisture
   // mux_obs_do(sidx);
 
@@ -408,11 +407,11 @@ void nc_add_template_body(J *body) {
  *=======================================================================================================================
  */
 bool notecard_set_t_obs() {
-  Output("NC:SET_T_O");
+  Output("NC:STO");
   // Create OBS template
   J *TemplateReq_Info = notecard.newRequest("note.template");
   if (TemplateReq_Info == NULL) {
-    Output("NC:New(note.t.obs) ERR");
+    Output("NC:STO NEW ERR");
     return(false);
   }
   JAddStringToObject(TemplateReq_Info, "file", scv.nc_qo_obs.c_str());
@@ -423,11 +422,11 @@ bool notecard_set_t_obs() {
   JAddStringToObject(body, "info", "text");
 
   if (notecard.sendRequestWithRetry(TemplateReq_Info, scv.nc_rr)) {  // Retry for up to 5 seconds
-    Output("NC:Send(note.t.obs) OK");
+    Output("NC:STO OK");
   }
   else {
     notecard_exists = false;
-    Output("NC:Send(note.t.obs) ERR");
+    Output("NC:STO ERR");
     return (false);
   }
   return (true);
@@ -439,21 +438,21 @@ bool notecard_set_t_obs() {
  *=======================================================================================================================
  */
 bool notecard_clr_t_obs() {
-  Output("NC:CLR_T_O");
+  Output("NC:CTO");
   // Clear OBS template
   J *TemplateReq_Info = notecard.newRequest("note.template");
   if (TemplateReq_Info == NULL) {
-    Output("NC:New(note.t.obs) ERR");
+    Output("NC:CTO NEW ERR");
     return(false);
   }
   JAddStringToObject(TemplateReq_Info, "file", scv.nc_qo_obs.c_str());
 
   if (notecard.sendRequestWithRetry(TemplateReq_Info, scv.nc_rr)) {  // Retry for up to 5 seconds
-    Output("NC:Send(note.t.obs) OK");
+    Output("NC:CTO OK");
   }
   else {
     notecard_exists = false;
-    Output("NC:Send(note.t.obs) ERR");
+    Output("NC:CTO ERR");
     return (false);
   }
   return (true);
@@ -465,11 +464,11 @@ bool notecard_clr_t_obs() {
  *=======================================================================================================================
  */
 bool notecard_set_t_info() {
-  Output("NC:SET_T_I");
+  Output("NC:STI");
   // Create INFO template
   J *TemplateReq_Info = notecard.newRequest("note.template");
   if (TemplateReq_Info == NULL) {
-    Output("NC:New(note.t.info) ERR");
+    Output("NC:STI NEW ERR");
     return(false);
   }
   JAddStringToObject(TemplateReq_Info, "file", scv.nc_qo_info.c_str());
@@ -481,11 +480,11 @@ bool notecard_set_t_info() {
                                          // A note will include a tag "pl":"Base64 text string so it cannot break JSON syntax"
                                          // A 150 byte source message will be ~200 byte Base64 message
   if (notecard.sendRequestWithRetry(TemplateReq_Info, scv.nc_rr)) {  // Retry for up to 5 seconds
-    Output("NC:Send(note.t.info) OK");
+    Output("NC:STI OK");
   }
   else {
     notecard_exists = false;
-    Output("NC:Send(note.t.info) ERR");
+    Output("NC:SSTI ERR");
     return (false);
   }
   return (true);
@@ -497,21 +496,21 @@ bool notecard_set_t_info() {
  *=======================================================================================================================
  */
 bool notecard_clr_t_info() {
-  Output("NC:CLR_T_I");
+  Output("NC:CTI");
   // Create INFO template
   J *TemplateReq_Info = notecard.newRequest("note.template");
   if (TemplateReq_Info == NULL) {
-    Output("NC:New(note.t.info) ERR");
+    Output("NC:CTI NEW ERR");
     return(false);
   }
   JAddStringToObject(TemplateReq_Info, "file", scv.nc_qo_info.c_str());
 
   if (notecard.sendRequestWithRetry(TemplateReq_Info, scv.nc_rr)) {  // Retry for up to 5 seconds
-    Output("NC:Send(note.t.info) OK");
+    Output("NC:CTI OK");
   }
   else {
     notecard_exists = false;
-    Output("NC:Send(note.t.info) ERR");
+    Output("NC:CTI ERR");
     return (false);
   }
   return (true);
@@ -651,7 +650,7 @@ const char *notcard_method() {
 bool notecard_update_enable() {
   J *dfuReq = notecard.newRequest("dfu.status");
   if (dfuReq == NULL) {
-    Output("NC:New(dfu.status) ERR");
+    Output("NC:UE NEW ERR");
     return false;
   }
 
@@ -659,11 +658,11 @@ bool notecard_update_enable() {
   JAddBoolToObject(dfuReq, "on", true);
 
   if (!notecard.sendRequestWithRetry(dfuReq, scv.nc_rr)) {
-    Output("NC:Send(dfu.status) ERR");
+    Output("NC:UE ERR");
     return false;
   }
 
-  Output("NC:Send(dfu.status) OK - ON");
+  Output("NC:UE ON");
   return true;
 }
 
@@ -686,6 +685,9 @@ void notecard_initialize() {
     return;
   }
 
+  // Notecard does not use N2S. So we should report no n2s file.
+  SystemStatusBits &= ~SSB_SD;  // Turn Off Bit 
+
   notecard.begin();  // I2C, default address 0x17
 
   if (SerialConsoleEnabled && scv.nc_debug) {
@@ -700,7 +702,7 @@ void notecard_initialize() {
   // =======================================================================================================================
   J *hubReq = notecard.newRequest("hub.set");
   if (hubReq == NULL) {
-    Output("NC:New(hub.set) ERR");
+    Output("NC:NEW ERR");
     notecard_exists = false;
     return;
   }
@@ -744,11 +746,11 @@ void notecard_initialize() {
   // hardware race condition on cold boot and the Notecard must be ready to
   // receive and process the message.
   if (notecard.sendRequestWithRetry(hubReq, scv.nc_rr)) {  // Retry for up to 5 seconds
-    Output("NC:Send(hub.set) OK");
+    Output("NC:HS OK");
   }
   else {
     notecard_exists = false;
-    Output("NC:Send(hub.set) ERR");
+    Output("NC:HS ERR");
     return;
   }
 
@@ -758,7 +760,7 @@ void notecard_initialize() {
   if (scv.nc_esim_method.length() > 0) {
     J *wirelessReq = notecard.newRequest("card.wireless");
     if (wirelessReq == NULL) {
-      Output("NC:New(card.wireless) ERR");
+      Output("NC:CW NEW ERR");
       notecard_exists = false;
       return;
     }
@@ -783,11 +785,11 @@ void notecard_initialize() {
 
     // Use sendRequestWithRetry() on this first request - the Notecard may still be booting.
     if (notecard.sendRequestWithRetry(wirelessReq, scv.nc_rr)) {  // Retry for up to 5 seconds
-        Output("NC:Send(card.wireless) OK");
+        Output("NC:CW OK");
     }
     else {
       notecard_exists = false;
-      Output("NC:Send(card.wireless) ERR");
+      Output("NC:CW ERR");
       return;
     }
   }
@@ -800,7 +802,7 @@ void notecard_initialize() {
 
     J *wifiReq = notecard.newRequest("card.wifi");
     if (wifiReq == NULL) {
-      Output("NC:New(card.wifi) ERR");
+      Output("NC:CWF NEW ERR");
       notecard_exists = false;
       return;
     }
@@ -809,11 +811,11 @@ void notecard_initialize() {
     JAddStringToObject(wifiReq, "password", scv.nc_wifi_pw.c_str());
 
     if (notecard.sendRequestWithRetry(wifiReq, scv.nc_rr)) {
-      Output("NC:Send(card.wifi) OK");
+      Output("NC:CWF OK");
     }
     else {
       notecard_exists = false;
-      Output("NC:Send(card.wifi) ERR");
+      Output("NC:CWF ERR");
       return;
     }
 
@@ -825,7 +827,7 @@ void notecard_initialize() {
   // =======================================================================================================================
   J *transportReq = notecard.newRequest("card.transport");
   if (transportReq == NULL) {
-    Output("NC:New(card.transport) ERR");
+    Output("NC:CT NEW ERR");
     notecard_exists = false;
     return;
   }
@@ -833,20 +835,28 @@ void notecard_initialize() {
   JAddStringToObject(transportReq, "method", notcard_method());
 
   if (notecard.sendRequestWithRetry(transportReq, scv.nc_rr)) {
-    Output("NC:Send(card.transport) OK");
+    Output("NC:CT OK");
   }
   else {
     notecard_exists = false;
-    Output("NC:Send(card.transport) ERR");
+    Output("NC:CT ERR");
     return;
   }
 
   // =======================================================================================================================
   // allow host firmware downloads
   // =======================================================================================================================
-  if (!notecard_update_enable()) {
-    Output("NC:UPDATE Enable failed");
-  }
+  notecard_update_enable();
+ 
+  // =======================================================================================================================
+  // Provide better voltage reporting when on lipo
+  // =======================================================================================================================
+  notecard_pi_set_lipo();
+
+  // =======================================================================================================================
+  // Turn on dection if we are charging the lipo or not
+  // =======================================================================================================================
+  notecard_pi_set_charging();
 
   // =======================================================================================================================
   // NTN Enabled - setup info and obs templates
@@ -860,6 +870,7 @@ void notecard_initialize() {
     notecard_clr_t_info();
     notecard_clr_t_obs();
   }
+  
   notecard_hubsync();
   notecard_hubsync_status();
 
@@ -897,7 +908,7 @@ bool notecard_rtc_sync() {
   for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     J *req = notecard.newRequest("card.time");
     if (req == NULL) {
-      Output("NC:RTC_SYNC REQ FAIL");
+      Output("NC:RTCS REQ FAIL");
       return (false);
     }
 
@@ -937,22 +948,22 @@ bool notecard_rtc_sync() {
           else {
             // We just set the RTC with a time and date. So we need to invalidate the RTC
             RTC_valid = false;
-            Output("NC:RTC_SYNC BAD RTC ADJ");
+            Output("NC:RTCS BAD RTC ADJ");
           }
         }
         else {
           // Extracted value failed the date-range check.
-          Output("NC:RTC_SYNC BAD NC TIME");        
+          Output("NC:RTCS BAD NC TIME");        
         }
       }
       else {
         // Response contains an error or is missing the time field.
         notecard.deleteResponse(rsp);
-        Output("NC:RTC_SYNC NO TIME RETURNED");
+        Output("NC:RTCS NO TM RTN");
       }
     }
     else {
-      Output("NC:RTC_SYNC NO RESPONSE");
+      Output("NC:STCS NO RESP");
     }
 
     if (attempt + 1 < MAX_ATTEMPTS) {
@@ -968,7 +979,7 @@ bool notecard_rtc_sync() {
     }
   }
 
-  Output("NC:RTC_SYNC NF");
+  Output("NC:RTCS NF");
   return (false);
 }
 
@@ -988,7 +999,7 @@ void notecard_qtt_obs(char *obs) {
 
   J *req = notecard.newRequest("note.add");
   if (req == NULL) {
-    Output("NC:MEM ERR");
+    Output("NC:QTTO NEWERR");
     return;
   }
 
@@ -1012,12 +1023,12 @@ void notecard_qtt_obs(char *obs) {
   // but it hands us the Notecard's JSON reply instead of just a bool.
   J *rsp = notecard.requestAndResponse(req);
   if (rsp == NULL) {
-    Output("NC:SEND ERR");
+    Output("NC:QTTO ERR");
     return;
   }
 
   if (notecard.responseError(rsp)) {
-    Output("NC:SEND ERR");
+    Output("NC:QTTO ERR");
     JDelete(rsp);
     return;
   }
@@ -1029,7 +1040,7 @@ void notecard_qtt_obs(char *obs) {
 
   if (qpos > 0) {
     char buf[24];
-    snprintf(buf, sizeof(buf), "NC:OBS QPOS %d", qpos);
+    snprintf(buf, sizeof(buf), "NC:QTTO QPOS %d", qpos);
     Output(buf);
   }
 }
@@ -1050,7 +1061,7 @@ void notecard_qtt_info(char *info) {
 
   J *req = notecard.newRequest("note.add");
   if (req == NULL) {
-    Output("NC:MEM ERR");
+    Output("NC:QTTI NEW ERR");
     return;
   }
 
@@ -1068,12 +1079,12 @@ void notecard_qtt_info(char *info) {
   // but it hands us the Notecard's JSON reply instead of just a bool.
   J *rsp = notecard.requestAndResponse(req);
   if (rsp == NULL) {
-    Output("NC:SEND ERR");
+    Output("NC:QTTI ERR");
     return;
   }
 
   if (notecard.responseError(rsp)) {
-    Output("NC:SEND ERR");
+    Output("NC:QTTI ERR");
     JDelete(rsp);
     return;
   }
@@ -1085,9 +1096,7 @@ void notecard_qtt_info(char *info) {
 
   if (qpos > 0) {
     char buf[24];
-    snprintf(buf, sizeof(buf), "NC:INFO QPOS %d", qpos);
+    snprintf(buf, sizeof(buf), "NC:QTTI QPOS %d", qpos);
     Output(buf);
   }
 }
-
-

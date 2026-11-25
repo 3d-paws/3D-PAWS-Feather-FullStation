@@ -18,10 +18,18 @@
  *      ~/Documents/Arduino/3D-PAWS/3D-PAWS-Feather-LoRa-Remote/FeatherLoRaRemote/boot/
  *
  * Include this file at top of your code and compile
+ * Note: 0x6000 is the size of the array the SD boot code will load into.
  * ======================================================================================================================
  */
 
 __attribute__ ((section(".sketch_boot")))
-unsigned char sduBoot[0x6000] = {
+  
+#ifdef ARDUINO_FEATHER_M4
+unsigned char sduBoot[0xC000] = { 
+    #include "featherm4.h"
+};
+#else
+unsigned char sduBoot[0x6000] = { 
     #include "featherm0.h"
 };
+#endif

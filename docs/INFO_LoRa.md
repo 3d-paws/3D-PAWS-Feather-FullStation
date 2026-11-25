@@ -3,7 +3,7 @@
 
 Station Information is generated, stored on the SD card and transmitted with every boot and then every 6 hours from boot.
 
-INFO messages are handle differently between WiFi and LoRaWAN.
+LoRaWAN INFO messages are handle differently from WiFi and Notecard.
 
 ### LoRaWAN INFO
 When using LoRaWAN option, observations and INFO messages are sent via LoRaWAN. To a LoRaWAN gateway tied to a Cloud Service provider. Then forwarded by the gateway to the Cloud Service provider. For example The Things Network (TTN). The provider receives the messages and then applies a webhook to forward the message to it's logging destination.

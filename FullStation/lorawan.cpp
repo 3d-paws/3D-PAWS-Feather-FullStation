@@ -424,6 +424,26 @@ void LW_Show_FreqPlan() {
   Output (Buffer32Bytes); // Current plan's power
 }
 
+/*
+ *=======================================================================================================================
+ * LW_testRadio() - Initialize LMIC and test whether the configured radio responds.
+ * Call once, before LW_initialize().
+ *
+ * Returns true  = radio initialization succeeded; radio left asleep.
+ * Returns false = initialization failed; do not call LW_initialize().
+ *=======================================================================================================================
+ */
+bool LW_testRadio() {
+  if (!os_init_ex(&lmic_pins)) {
+    Output("LW:RADIO NF");
+    return false;
+  }
+
+  LMIC_shutdown();
+  Output("LW:RADIO DETECTED");
+  return true;
+}
+
 /* 
  *=======================================================================================================================
  * LW_initialize()
@@ -512,8 +532,7 @@ void LW_initialize() {
     return;
   }
  
-  // os_init();
-  os_init_ex(&lmic_pins);
+  // os_init_ex(&lmic_pins); // Called in LW_testRadio()
   LMIC_reset();
   LMIC_setClockError(MAX_CLOCK_ERROR * 1 / 100);  // Compensate clock drift
                                                   // Open RX windows 1% earlier and extends them slightly longer

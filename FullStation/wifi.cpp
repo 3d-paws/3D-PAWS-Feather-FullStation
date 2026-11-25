@@ -179,23 +179,6 @@ void WiFi_NSLookup(char *host) {
   }
 }
 
-/*
- * ======================================================================================================================
- * WiFi_Feather() - check for the presence of WiFi
- * ======================================================================================================================
- */
-bool WiFi_Feather() {
-  // check for the presence of the shield:
-  WiFiStatus = WiFi.status();
-  if (WiFiStatus == WL_NO_SHIELD) {
-    WiFi_valid = false;
-  }
-  else {
-    WiFi_valid = true;
-  }
-  return (WiFi_valid);
-}
-
 /* 
  *=======================================================================================================================
  * WiFi_connect - return true if called WiFi.begin
@@ -628,6 +611,48 @@ int WiFi_Send(char *msg, const char *webserver, int webserver_port, const char *
   else {
     return (0); // Not Posted
   }
+}
+
+/*
+ *=======================================================================================================================
+ * WIFI_testRadio() - Test for the Feather M0 ATWINC1500 WiFi module.
+ * Call before your normal WiFi initialization.
+ *
+ * Returns true  = module initialized; then shut down.
+ * Returns false = module initialization failed.
+ *
+ * Does not connect to a WiFi network.
+ *=======================================================================================================================
+ */
+bool WIFI_testRadio() {
+  // Feather M0 WiFi: CS, IRQ, RESET, ENABLE
+  WiFi.setPins(8, 7, 4, 2);
+
+  if (WiFi.status() == WL_NO_SHIELD) {
+    Output("WIFI:RADIO INIT FAILED");
+    return false;
+  }
+
+  WiFi.end(); // Deinitialize WiFi
+  Output("WIFI:RADIO DETECTED");
+  return true;
+}
+
+/*
+ * ======================================================================================================================
+ * WiFi_Feather_Valid() - check for the presence of WiFi
+ * ======================================================================================================================
+ */
+bool WiFi_Feather_Valid() {
+  // check for the presence of the shield:
+  WiFiStatus = WiFi.status(); // Attempts to initialize it again
+  if (WiFiStatus == WL_NO_SHIELD) {
+    WiFi_valid = false;
+  }
+  else {
+    WiFi_valid = true;
+  }
+  return (WiFi_valid);
 }
 
 /* 

@@ -18,6 +18,7 @@
 #include "include/derived.h"
 #include "include/notecard.h"
 #include "include/notecard_doa.h"
+#include "include/notecard_dfu.h"
 
 /*
  * ======================================================================================================================
@@ -232,6 +233,80 @@ void notecard_doa_perform(String s) {
     else {
       sprintf(Buffer32Bytes, "DOA:SETRTRO:%d:%02d INVALID", hour, minute);
       Output (Buffer32Bytes);
+    }
+  }
+
+  // NoteCard Settings Do Actions
+    else if (s.startsWith("NCMODE:")) {
+    // Notecard's cloud connection mode (continuous,periodic)
+    Output("DOA:NCMODE");
+    String rest = s.substring(7); // get part after "NCOBI:", 7 = length of 
+    // Only going to allow pm=Periodic Mode and cm=Continuous Mode options
+
+    if ((rest == "pm") || (rest == "cm")) { // Not letting you turn this off  or set greater than a day
+      scv.nc_mode = rest;
+      (saveConfig()) ? Output ("NVSave:OK") : Output ("NVSave:ERR");
+    }
+    else {
+      Output("DOA:NCMODE, INVALID INTERVAL");            
+    }
+  }
+  else if (s.startsWith("NCOBI:")) {
+    // Schedule Notecard's sending of queued .qo Notes and send on the scheduled interval
+    Output("DOA:NCOBI");
+    String rest = s.substring(6); // get part after "NCOBI:", 6 = length of 
+    int interval = rest.toInt();
+
+    if ((String(interval) == rest) && ((interval >= 1)) && (interval <= 1440)) { // Not letting you turn this off  or set greater than a day
+      scv.nc_outbound = interval;
+      (saveConfig()) ? Output ("NVSave:OK") : Output ("NVSave:ERR");
+    }
+    else {
+      Output("DOA:NCOBI, INVALID INTERVAL");            
+    }
+  }
+  else if (s.startsWith("NCIBI:")) {
+    // Schedule Notecard's periodic check for inbound commands & configurations
+    Output("DOA:NCIBI");
+    String rest = s.substring(6); // get part after "NCIBI:", 6 = length of 
+    int interval = rest.toInt();
+
+    if ((String(interval) == rest) && ((interval >= 1)) && (interval <= 1440)) { // Not letting you turn this off  or set greater than a day
+      scv.nc_inbound = interval;
+      (saveConfig()) ? Output ("NVSave:OK") : Output ("NVSave:ERR");
+    }
+    else {
+      Output("DOA:NCIBI, INVALID INTERVAL");            
+    }
+  }
+  else if (s.startsWith("NCDFUI:")) {
+    // Schedule device to check notecard for a Device Firmware Update
+    Output("DOA:NCDFUI");
+    String rest = s.substring(7); // get part after "NCDFUI:", 7 = length of 
+    int interval = rest.toInt();
+
+    if ((String(interval) == rest) && ((interval >= 1)) && (interval <= 1440)) {
+      scv.nc_dfu = interval;
+      (saveConfig()) ? Output ("NVSave:OK") : Output ("NVSave:ERR");
+      nc_dfu_check_time = millis() + (scv.nc_dfu * 60 * 1000);
+    }
+    else {
+      Output("DOA:NCDFUI, INVALID INTERVAL");            
+    }
+  }
+  else if (s.startsWith("NCDOAI:")) {
+    // Schedule device to check notecard for a Do Action commands
+    Output("DOA:NCDOAI");
+    String rest = s.substring(6); // get part after "NCDOAI:", 7 = length of 
+    int interval = rest.toInt();
+
+    if ((String(interval) == rest) && ((interval >= 1)) && (interval <= 1440)) { 
+      scv.nc_doa = interval;
+      (saveConfig()) ? Output ("NVSave:OK") : Output ("NVSave:ERR");
+      // nc_doa_check_time = millis() + (scv.nc_doa * 60 * 1000); // This happens in notecard_doa_check()
+    }
+    else {
+      Output("DOA:NCDOAI, INVALID INTERVAL");            
     }
   }
   else {

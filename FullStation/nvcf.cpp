@@ -969,6 +969,7 @@ void nv_scv_init() {
   }
   else { // We have SD card enabled 
     nv_deleteConfigIfCnvFileExists(); // Check if CNV.TXT exists on SD. Delete NV configs and loop forever blinking led
+
     SD_CheckN2SandSetSSB();
 
     if (sd_loadConfig()) {

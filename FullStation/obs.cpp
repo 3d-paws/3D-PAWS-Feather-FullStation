@@ -504,7 +504,7 @@ void OBS_Send_NoteCard() {
     if (OBS_Build_JSON()) {
       // obsbuf has the JSON of observation to send.
 
-      // NoteCard Debug
+      // Enable below for NoteCard Debug
       // notecard_hubsync_status();  
       // notecard_wireless_status();
       // notecard_wifi_status();
@@ -541,6 +541,6 @@ void OBS_Do() {
     OBS_Send_WiFi();
   }
   else {
-    Output("No Valid Network"); // We are just logging the observations
+    // Output("No Valid Network"); // We are just logging the observations
   }
 }

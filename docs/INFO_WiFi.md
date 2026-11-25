@@ -3,7 +3,7 @@
 
 Station Information is generated, stored on the SD card and transmitted with every boot and then every 6 hours from boot.
 
-INFO messages are handle differently between WiFi and LoRaWAN.
+WiFi INFO messages are handle differently from Notecard and LoRaWAN.
 
 ### WiFi INFO
 CHORDS can not accept INFO messages.  An alternative site is used to log the messages.  Configuration for this site is setup in the CONFIG.TXT file. Here are those configuration settings.

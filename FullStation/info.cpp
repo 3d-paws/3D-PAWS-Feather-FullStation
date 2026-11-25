@@ -8,6 +8,7 @@
 #include "include/notecard.h"
 #include "include/info_wifi.h"
 #include "include/info_notecard.h"
+#include "include/info_logger.h"
 #include "include/info_lorawan.h"
 #include "include/nvcf.h"
 #include "include/output.h"
@@ -51,7 +52,7 @@ void INFO_Initialize() {
  * =======================================================================================================================
  */
 void INFO_Do() {
-
+  Output ("INFO_Do()");
   if (notecard_exists) {
     INFO_Do_NoteCard();
   }
@@ -63,7 +64,7 @@ void INFO_Do() {
       Output ("INFO:INVLD INFO SVR");
     }
   }
-  else {
+  else if (LW_valid) {
     // Hold off LoRaWAN TX/RX job (uplink, join, or downlink window) is already in progress
     if (LMIC.opmode & OP_TXRXPEND) {
       Output ("INFO:LW BUSY");
@@ -71,6 +72,9 @@ void INFO_Do() {
     }
     Output ("INFO:LW READY");
     INFO_Do_LoRaWAN();
+  }
+  else { // We are a logging board aka no network
+    INFO_Do_Logger();
   }
   nextinfo = millis() + INFO_TIME_INTERVAL;
 }

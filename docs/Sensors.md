@@ -6,25 +6,19 @@ Sensors
 |-------------------------------|-------------------------|----------------------------------------------------------------------------------------------------------|------------------------------------------|
 | Adafruit HTU21DF              | Temp/Humidity           | Digital I2C sensor, ±2% RH, ±0.3°C, compact, low power.                                     | [Adafruit HTU21DF](https://www.adafruit.com/product/1899)   |
 | Adafruit MCP9808              | Temperature             | High-precision digital temp sensor, ±0.25°C, 2.7-5.5V, I2C.                                 | [Adafruit MCP9808](https://www.adafruit.com/product/1782)   |
-| Adafruit BME280               | Temp/Humidity/Pressure  | Measures temp, humidity, pressure, I2C/SPI, -40 to +85°C, 0-100% RH, 1.8-5V.                | [Adafruit BME280](https://www.adafruit.com/product/2652)    |
-| Adafruit BMP280               | Temp/Pressure           | Measures pressure (300–1100 hPa), temperature, I2C/SPI, small, low-power.                   | [Adafruit BMP280](https://www.adafruit.com/product/2651)    |
 | Adafruit BMP3XX               | Temp/Pressure           | Gen3 barometric, high-precision, ±0.5m alt., I2C/SPI.                                       | [BMP388/BMP3XX](https://shop.pimoroni.com/en-us/products/adafruit-bmp388-precision-barometric-pressure-and-altimeter) |
 | Adafruit_BMP5xx               | Temp/Pressure           | BMP5xx series (BMP581) is a high-precision barometric pressure sensors from Bosch Sensortec | [Adafruit BMP5xx](hhttps://www.adafruit.com/product/6407) |
 | Adafruit SHT31                | Temp/Humidity           | High accuracy, ±2% RH, ±0.3°C, I2C, fast response, 2.4–5.5V.                                | [Adafruit SHT31](https://www.adafruit.com/product/2857)     |
 | Adafruit_SHT4x                | Temp/Humidity           | Adafruit Sensirion SHT45 Precision Temp & Humidity with PTFE                                | [Adafruit SHT45](https://www.adafruit.com/product/5665)     |
-| Adafruit SI1145               | Light/UV/Proximity      | I2C, measures visible, IR, and digital UV index, 3-5V.                                      | [Adafruit SI1145](https://www.adafruit.com/product/6174)    |
 | Adafruit PM25AQI              | PM2.5 Air Quality       | Measures particulate (0.3–10um), I2C (fixed 0x12), 0-500μg/m³ range, 5V.                    | [PM25AQI](https://www.adafruit.com/product/4632)            |
-| Adafruit HDC302x              | Temp/Humidity           | High-accuracy I2C digital sensor (variant of HDC3021, HDC3022).                             | [Adafruit HDC302x](https://www.adafruit.com)                |
-| Adafruit LPS35HW              | Pressure                | Robust water-resistant MEMS pressure sensor, I2C/SPI, oil/water resistant.                  | [LPS35HW](https://www.adafruit.com)                        |
-| DFRobot_B_LUX_V30B            | Ambient Light           | Measures up to 200klx, wide range, digital I2C, 3.3-5V.                                     | [DFRobot Wiki](https://wiki.dfrobot.com/Ambient_Light_Sensor_0_200klx_SKU_SEN0390) |
-| Honeywell HIH8000             | Temp/Humidity           | Reliable, digital I2C, ±3% RH, ±0.5°C, industrial grade.                                    | [Honeywell HIH8000](https://sensing.honeywell.com)          |
+| DFRobot SEN0562 - BH1750      | Ambient Light           | DFRobot claims a measurement range of 1 to 65,535 lx with 1.2 lx accuracy and IP68 waterproofing         | [DFRobot SEN0562](https://www.dfrobot.com/product-2664.html) |
+| Adafruit LTR390   | UV Light Sensor          | UVA sensing with a peak spectral response between 300 and 350nm | [Adaafruit LTR390](https://www.adafruit.com/product/4831) |
 | Tinovi LeafSens               | Leaf Wetness/Temp       | Non-contact capacitive leaf wetness + temperature, digital.                                 | [Tinovi LeafSens](https://www.tinovi.com/leafsens)          |
 | Tinovi i2cArduino             | Soil Moisture/Temp      | Capacitive soil moisture + temperature, I2C.                                                | [Tinovi i2cArduino](https://www.tinovi.com/i2carduino)      |
 | AS5600                        | Magnetic Encoder        | Rotational angle/magnetic position sensor, I2C.                                             | [AS5600 Sensor](https://www.ams.com/as5600)                 |
 | AS5600L                       | Magnetic Encoder        | Same as AS5600, but designed for integration in new designs (ex: Particle Muon).            | [AS5600L Sensor](https://www.ams.com/as5600l)               |
 | SS451A (Rain Gauge)           | Hall Effect Switch      | Digital magnetic field sensor, rugged, used as rain gauge switch.                           | [SS451A Datasheet](https://sensing.honeywell.com)           |
 | SS451A (Anemometer)           | Hall Effect Switch      | Used as wind anemometer sensor (rotation detection).                                        | [SS451A Datasheet](https://sensing.honeywell.com)           |
-| TMP112A                       | Temperature             | Precision digital temp sensor, on-board Particle Muon.                                      | [TMP112A Sensor](https://www.ti.com/product/TMP112A)        |
 | MB7360, MB7369, MB7380, MB7389| 5m Distance             | Maxbotix Ultrasonic Distance Sensor                                                         | [Maxbotix](https://maxbotix.com/products)        |
 | MB7363, MB7366, MB7383, MB7386| 10m Distance            | Maxbotix Ultrasonic Distance Sensor                                                         | [Maxbotix](https://maxbotix.com/products)        |
 
@@ -49,36 +43,21 @@ Sensors
 | pm1e10   | PM25AQI Environmental PM1.0 (µg/m³)           |
 | pm1e25   | PM25AQI Environmental PM2.5 (µg/m³)           |
 | pm1e100  | PM25AQI Environmental PM10.0 (µg/m³)           |
-| bp1      | BME280,BMP280,BMP3XX Pressure           |
-| bt1      | BME280,BMP280,BMP3XX Temperature           |
-| bh1      | BME280,BMP280,BMP3XX Humidity           |
-| bp2      | BME280,BMP280,BMP3XX Pressure           |
-| bt2      | BME280,BMP280,BMP3XX Temperature           |
-| bh2      | BME280,BMP280,BMP3XX Humidity           |
-| hh1      | HIH8000 Humidity           |
-| ht1      | HIH8000 Temperature           |
-| hh2      | HIH8000 Humidity           |
-| ht2      | HIH8000 Temperature           |
+| bp1      | BMP3XX BMP5XX Pressure           |
+| bt1      | BMP3XX BMP5XX Temperature           |
+| bp2      | BMP3XX BMP5XX Pressure           |
+| bt2      | BMP3XX BMP5XX Temperature           |
 | st1      | SHT31 Temperature           |
 | sh1      | SHT31 Humidity          |
 | st2      | SHT31 Temperature           |
 | sh2      | SHT31 Humidity           |
-| hdt1     | HDC302x Temperature           |
-| hdh1     | HDC302x Humidity           |
-| hdt2     | HDC302x Temperature           |
-| hdh2     | HDC302x Humidity           |
-| lpt1     | LPS35HW Temperature           |
-| lpp1     | LPS35HW Pressure           |
-| lpt2     | LPS35HW Temperature           |
-| lpp2     | LPS35HW Pressure           |
-| sv1      | SI1145 VIS           |
-| si1      | SI1145 IR           |
-| su1      | SI1145 UV          |
 | mt1      | MCP9808 Temperature           |
 | mt2      | MCP9808 Temperature           |
 | gt1      | MCP9808 Globe Temperature            |
 | gt2      | MCP9808 Globe Temperature            |
-| blx      | DFRobot_B_LUX_V30B            |
+| bhlx     | DFRobot SEN0562 - BH1750 |
+| ltruvc   | LTR390 UV  |
+| ltruvi   | LTR390 UV Index |
 | sg       | Option 1 Maxbotix Distance Guage snow or stream            |
 | op1r     | Option 1 analog pin raw reading           |
 | rg2      | Option 1 2nd rain gauge            |

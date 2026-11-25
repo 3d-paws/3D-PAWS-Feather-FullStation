@@ -96,10 +96,10 @@ These tables describe the supplied firmware handler, not built-in Notehub comman
 
 | Action | Note body | Behavior |
 | --- | --- | --- |
-| `NOWIND` | `{"DO":"NOWIND"}` | Sets `scv.wind = false` and saves configuration. |
-| `DOWIND` | `{"DO":"DOWIND"}` | Sets `scv.wind = true` and saves configuration. |
-| `NORAIN` | `{"DO":"NORAIN"}` | Sets `scv.rg1 = false` and saves configuration. |
-| `DORAIN` | `{"DO":"DORAIN"}` | Sets `scv.rg1 = true` and saves configuration. |
+| `NOWIND` | `{"DO":"NOWIND"}` | Sets `wind = false` and saves configuration. |
+| `DOWIND` | `{"DO":"DOWIND"}` | Sets `wind = true` and saves configuration. |
+| `NORAIN` | `{"DO":"NORAIN"}` | Sets `rg1 = false` and saves configuration. |
+| `DORAIN` | `{"DO":"DORAIN"}` | Sets `rg1 = true` and saves configuration. |
 
 `NORAIN` and `DORAIN` change `rg1`; they do not configure the secondary rain input on OP1 or clear rain totals.
 
@@ -109,11 +109,11 @@ All OP1 actions call `saveConfig()` after updating the running configuration.
 
 | Action | Note body | Behavior |
 | --- | --- | --- |
-| `OP1D5M` | `{"DO":"OP1D5M"}` | Selects the 5 m distance sensor mode: `scv.op1 = "d5m"`; sets `dg_resolution_adjust = 1.25`. |
-| `OP1D10M` | `{"DO":"OP1D10M"}` | Selects the 10 m distance sensor mode: `scv.op1 = "d10m"`; sets adjustment to `2.5` and configures `OP1_PIN` as `INPUT`. |
-| `OP1RAIN` | `{"DO":"OP1RAIN"}` | Selects secondary rain input: `scv.op1 = "rg2"`.|
-| `OP1RAW` | `{"DO":"OP1RAW"}` | Selects raw mode: `scv.op1 = "raw"`. |
-| `OP1CLR` | `{"DO":"OP1CLR"}` | Clears the OP1 selection: sets `scv.op1` to the literal string `"null"`. |
+| `OP1D5M` | `{"DO":"OP1D5M"}` | Selects the 5 m distance sensor mode: `op1 = "d5m"`; sets `dg_resolution_adjust = 1.25`. |
+| `OP1D10M` | `{"DO":"OP1D10M"}` | Selects the 10 m distance sensor mode: `op1 = "d10m"`; sets adjustment to `2.5` and configures `OP1_PIN` as `INPUT`. |
+| `OP1RAIN` | `{"DO":"OP1RAIN"}` | Selects secondary rain input: `op1 = "rg2"`.|
+| `OP1RAW` | `{"DO":"OP1RAW"}` | Selects raw mode: `op1 = "raw"`. |
+| `OP1CLR` | `{"DO":"OP1CLR"}` | Clears the OP1 selection: sets `op1` to the literal string `"null"`. |
 
 ### OP2 configuration
 
@@ -121,25 +121,30 @@ All OP2 actions call `saveConfig()` after updating the running configuration.
 
 | Action | Note body | Behavior |
 | --- | --- | --- |
-| `OP2RAW` | `{"DO":"OP2RAW"}` | Sets `scv.op2 = "raw"`. |
-| `OP2VBV` | `{"DO":"OP2VBV"}` | Selects Voltaic battery-voltage mode: `scv.op2 = "voltaic"`. |
-| `OP2CLR` | `{"DO":"OP2CLR"}` | Clears the OP2 selection by setting `scv.op2` to the literal string `"null"`. |
+| `OP2RAW` | `{"DO":"OP2RAW"}` | Sets `op2 = "raw"`. |
+| `OP2VBV` | `{"DO":"OP2VBV"}` | Selects Voltaic battery-voltage mode: `op2 = "voltaic"`. |
+| `OP2CLR` | `{"DO":"OP2CLR"}` | Clears the OP2 selection by setting `op2` to the literal string `"null"`. |
 
 ### Station mode
 
 | Action | Note body | Behavior |
 | --- | --- | --- |
-| `OPTAQS` | `{"DO":"OPTAQS"}` | Enables air-quality-station mode by setting `scv.aqs = true`. |
-| `OPTFS` | `{"DO":"OPTFS"}` | Selects full-station mode by setting `scv.aqs = false`. Also clears rain totals. |
+| `OPTAQS` | `{"DO":"OPTAQS"}` | Enables air-quality-station mode by setting `aqs = true`. |
+| `OPTFS` | `{"DO":"OPTFS"}` | Selects full-station mode by setting `aqs = false`. Also clears rain totals. |
 
 ### Parameterized actions
 
 | Format | Example Note body | Behavior and validation |
 | --- | --- | --- |
-| `OBSI:<interval>` | `{"DO":"OBSI:15"}` | Sets `scv.obsi` and saves configuration. Accepts integers from `1` through `60`, inclusive. The handler does not establish the interval's units. |
-| `SETELEV:<elevation>` | `{"DO":"SETELEV:1600"}` | Accepts an integer equal to `QC_ERR_ELEV`, or between `QC_MIN_ELEV` and `QC_MAX_ELEV`, inclusive. Sets `scv.elevation`, calls `mslp_initialize()`, and saves configuration. This reinitialization avoids a reboot according to the comment. The constants and elevation units are not provided. The example is valid only if `1600` is in the configured range. |
-| `SETRTRO:<hour>` | `{"DO":"SETRTRO:6"}` | Sets `scv.rtro_hour` to `6` and `scv.rtro_minute` to `0`, then saves configuration. Hours are `0` through `23`. |
+| `OBSI:<interval>` | `{"DO":"OBSI:15"}` | Sets `obsi` and saves configuration. Accepts integers from `1` through `60`, inclusive.|
+| `SETELEV:<elevation>` | `{"DO":"SETELEV:1600"}` | Accepts an integer equal to `QC_ERR_ELEV`, or between `QC_MIN_ELEV` and `QC_MAX_ELEV`, inclusive. Sets `elevation`, calls `mslp_initialize()`, and saves configuration. This reinitialization avoids a reboot according to the comment. The constants and elevation units are not provided. The example is valid only if `1600` is in the configured range. |
+| `SETRTRO:<hour>` | `{"DO":"SETRTRO:6"}` | Sets `rtro_hour` to `6` and `rtro_minute` to `0`, then saves configuration. Hours are `0` through `23`. |
 | `SETRTRO:<hour>:<minute>` | `{"DO":"SETRTRO:6:15"}` | Sets the RTRO hour and minute and saves configuration. Valid minutes are `0`, `15`, `30`, and `45`; valid hours are `0` through `23`. |
+| `NCMODE:<mode>` | `{"DO":"NCMODE:pm"}` | Sets `nc_mode` in configuration file. Accepts `pm` Periodic Mode and and `cm` Continuous Mode. Reboot required to take effect.|
+| `NCOBI:<interval>` | `{"DO":"NCOBI:10"}` | Sets `nc_outbound` in configuration file. Accepts integers from `1` through `1440`, inclusive. Schedule Notecard's sending of queued Notes (Minutes). Reboot required to take effect.|
+| `NCIBI:<interval>` | `{"DO":"NCIBI:10"}` | Sets `nc_inbound` in configuration file. Accepts integers from `1` through `1440`, inclusive. Schedule Notecard's periodic check for inbound commands & configurations (Minutes). Reboot required to take effect.|
+| `NCDFUI:<interval>` | `{"DO":"NCDFUI:60"}` | Sets `nc_dfu` in configuration file. Accepts integers from `1` through `1440`, inclusive. Schedule device to check notecard for a Device Firmware Update (Minutes). Recalculates `nc_dfu_check_time` with new value|
+| `NCDOAI:<interval>` | `{"DO":"NCDOAI:60"}` | Sets `nc_doa` in configuration file. Accepts integers from `1` through `1440`, inclusive. Schedule device to check notecard for a Do Action commands (Minutes) Recalculates `nc_doa_check_time` with new value|
 
 The snippet does not define what RTRO stands for, what scheduled operation uses it, or its timezone. Do not assume local time or UTC without checking the scheduler.
 

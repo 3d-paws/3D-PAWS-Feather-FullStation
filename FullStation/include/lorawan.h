@@ -166,4 +166,5 @@ bool LW_WaitOnTXRXPEND(int wait_seconds);
 bool LW_Send(char *obs);
 bool LW_isJoined();
 bool LW_NeedToJoin();
+bool LW_testRadio();
 void LW_initialize();

@@ -3,9 +3,9 @@
  *  info.lorawan - Station Information Functions
  * ======================================================================================================================
  */
-#include <Arduino.h>
-#include <SdFat.h>
-#include <RTClib.h>
+//#include <Arduino.h>
+//#include <SdFat.h>
+//#include <RTClib.h>
 
 #include "include/ssbits.h"
 #include "include/eeprom.h"
@@ -220,7 +220,7 @@ void INFO_Do_LoRaWAN() {
     sprintf (msg+strlen(msg), "%sgps(", comma);
     if (gps_valid) {
       sprintf (msg+strlen(msg), "lat:%f,lon:%f,alt:%f,sat:%d", 
-        comma, gps_lat, gps_lon, gps_altm, gps_sat);
+        gps_lat, gps_lon, gps_altm, gps_sat);
     }
     sprintf (msg+strlen(msg), ")");
     comma=","; 

@@ -194,7 +194,7 @@ static bool nc_dfu_read_chunk(uint32_t offset, size_t length, uint8_t *buffer) {
           // Note: Each dfu.get response is seperately base64 encoded. 
           ok = nc_dfu_decode(JGetString(rsp, "payload"), buffer, length);
         } else {
-          sprintf (msgbuf, "DFU:get ERR %.100s", JGetString(rsp, "err"));
+          sprintf (msgbuf, "DFU:Get ERR %.100s", JGetString(rsp, "err"));
           Output(msgbuf);
         }
 
@@ -206,7 +206,7 @@ static bool nc_dfu_read_chunk(uint32_t offset, size_t length, uint8_t *buffer) {
       return true;
     }
 
-    sprintf (msgbuf,"DFU:Read offset=%lu attempt=%u/%u ERR",
+    sprintf (msgbuf,"DFU:READ %lu - %u/%u ERR",
       static_cast<unsigned long>(offset),
       static_cast<unsigned>(attempt),
       static_cast<unsigned>(NC_DFU_RETRIES));
@@ -285,13 +285,13 @@ bool notecard_update_download( SdFat &sd, NCDFUI &info)
   }
 
   if (current.length != info.length || current.crc32 != info.crc32) {
-    Output ("DFU:Image changed; check readiness again");
+    Output ("DFU:ImgChg");
     return false;
   }
 
   // Remove old UPDATE.TMP file
   if (sd.exists(NC_DFU_TMP) && !sd.remove(NC_DFU_TMP)) {
-    Output ("DFU:Cannot remove old UPDATE.TMP");
+    Output ("DFU:RmEr");
     return false;
   }
 
@@ -299,7 +299,7 @@ bool notecard_update_download( SdFat &sd, NCDFUI &info)
   File32 file;
 
   if (!file.open(NC_DFU_TMP, O_WRONLY | O_CREAT | O_TRUNC)) {
-     Output ("DFU:Cannot create UPDATE.TMP");
+     Output ("DFU:OpnEr");
     return false;
   }
 
@@ -310,7 +310,7 @@ bool notecard_update_download( SdFat &sd, NCDFUI &info)
   uint32_t offset = 0;
   uint32_t lastProgress = millis();
 
-  sprintf (msgbuf, "DFU:Download starting: %lu bytes", static_cast<unsigned long>(info.length));
+  sprintf (msgbuf, "DFU:SRT@%lu", static_cast<unsigned long>(info.length));
   Output(msgbuf);
 
   // ========================================================================
@@ -324,7 +324,7 @@ bool notecard_update_download( SdFat &sd, NCDFUI &info)
     if (!nc_dfu_read_chunk(offset, count, buffer)) {
       file.close();
 
-      sprintf (msgbuf, "DFU:Download failed at %lu", static_cast<unsigned long>(offset));
+      sprintf (msgbuf, "DFU:DLER@%lu", static_cast<unsigned long>(offset));
       Output(msgbuf);
       return false;
     }
@@ -333,7 +333,7 @@ bool notecard_update_download( SdFat &sd, NCDFUI &info)
     if (file.write(buffer, count) != count) {
       file.close();
 
-      sprintf (msgbuf, "DFU:SD write ERR at %lu", static_cast<unsigned long>(offset));
+      sprintf (msgbuf, "DFU:SDWER@%lu", static_cast<unsigned long>(offset));
       Output(msgbuf);
       return false;
     }
@@ -344,7 +344,7 @@ bool notecard_update_download( SdFat &sd, NCDFUI &info)
     if (offset == info.length || static_cast<uint32_t>(millis() - lastProgress) >= 2000) {
       const unsigned long percent = (info.length != 0) ? static_cast<unsigned long>((static_cast<uint64_t>(offset) * 100) / info.length) : 0;
 
-      sprintf (msgbuf, "DFU:Downloaded %lu/%lu bytes (%lu%%)", 
+      sprintf (msgbuf, "DFU:%lu/%lu (%lu%%)", 
         static_cast<unsigned long>(offset), 
         static_cast<unsigned long>(info.length), 
         percent);
@@ -359,17 +359,17 @@ bool notecard_update_download( SdFat &sd, NCDFUI &info)
   file.close();
 
   if (!synced) {
-     Output ("DFU:SD sync ERR");
+     Output ("DFU:SDSER"); // SD SYNC ERROR
     return false;
   }
 
   // ============================================================
   // Start SD tmp file verification 
   // ============================================================
-  Output("DFU:Verifying UPDATE.TMP from SD");
+  Output("DFU:VFY"); // Verifying UPDATE.TMP from SD
 
   if (!file.open(NC_DFU_TMP, O_RDONLY)) {
-     Output ("DFU:Cannot reopen UPDATE.TMP");
+     Output ("DFU:ReOpnER"); // Cannot reopen UPDATE.TMP
     return false;
   }
 
@@ -377,7 +377,7 @@ bool notecard_update_download( SdFat &sd, NCDFUI &info)
   uint32_t actualSize = file.fileSize();
   if (actualSize != info.length) {
     file.close();
-    sprintf (msgbuf, "DFU:Size ERR expected=%lu actual=%lu", static_cast<unsigned long>(info.length), static_cast<unsigned long>(actualSize));
+    sprintf (msgbuf, "DFU:SzER %lu got %lu", static_cast<unsigned long>(info.length), static_cast<unsigned long>(actualSize));
     Output(msgbuf);
     return false;
   }
@@ -395,7 +395,7 @@ bool notecard_update_download( SdFat &sd, NCDFUI &info)
 
     if (bytesRead != static_cast<int>(count)) {
       file.close();
-       Output ("DFU:SD verification read ERR");
+       Output ("DFU:SDVRER"); // SD verification read ERR
       return false;
     }
 
@@ -407,16 +407,16 @@ bool notecard_update_download( SdFat &sd, NCDFUI &info)
   crc ^= 0xFFFFFFFFUL;
 
   // Show Result Summary
-  sprintf (msgbuf, "DFU:CRC32 expected=%08lX actual=%08lX", static_cast<unsigned long>(info.crc32), static_cast<unsigned long>(crc));
+  sprintf (msgbuf, "DFU:CRC %08lX got %08lX", static_cast<unsigned long>(info.crc32), static_cast<unsigned long>(crc));
   Output(msgbuf);
 
   // Check file CRC against Notecard CRC information
   if (crc != info.crc32) {
-     Output ("DFU:CRC32 ERR; UPDATE.TMP not promoted");
+     Output ("DFU:CRC ERR"); // CRC32 ERR; UPDATE.TMP not promoted
     return false;
   }
 
-  Output ("DFU:UPDATE.TMP size and CRC32 verified");
+  Output ("DFU:TMP OK"); // UPDATE.TMP size and CRC32 verified
 
   // ============================================================
   // Make UPDATE.TMP into UPDATE.BIN 
@@ -424,28 +424,28 @@ bool notecard_update_download( SdFat &sd, NCDFUI &info)
 
   // Only now remove the previous UPDATE.BIN. - It remains untouched if downloading or verification fails.
   if (sd.exists(NC_DFU_BIN)) {
-    Output ("DFU:Existing UPDATE.BIN found; removing");
+    Output ("DFU:RM BIN");
 
     if (!sd.remove(NC_DFU_BIN)) {
-      Output ("DFU:Remove UPDATE.BIN ERR");
-      Output ("DFU:Verified UPDATE.TMP retained");
+      Output ("DFU:RM ERR");
+      // Output ("DFU:Verified UPDATE.TMP retained");
       return false;
     }
 
-    Output ("DFU:Existing UPDATE.BIN removed");
+    // Output ("DFU:Existing UPDATE.BIN removed");
   }
 
   // Do the actual move of the tmp file
-  Output ("DFU:Renaming UPDATE.TMP -> UPDATE.BIN");
+  // Output ("DFU:Renaming UPDATE.TMP -> UPDATE.BIN");
 
   if (!sd.rename(NC_DFU_TMP, NC_DFU_BIN)) {
-    Output ("DFU:Rename UPDATE.TMP -> UPDATE.BIN ERR");
-    Output ("DFU:Verified UPDATE.TMP retained");
+    Output ("DFU:RNER"); // Rename Error
+    // Output ("DFU:Verified UPDATE.TMP retained");
     return false;
   }
 
-  Output ("DFU:Rename UPDATE.TMP -> UPDATE.BIN OK");
-  Output ("DFU:Verified; UPDATE.BIN ready");
+  // Output ("DFU:Rename UPDATE.TMP -> UPDATE.BIN OK"); // Rename UPDATE.TMP -> UPDATE.BIN OK
+  Output ("DFU:BIN OK");
 
   // A reboot is required to install the new firmware via SDUBoot 
   return true;
@@ -468,21 +468,21 @@ bool notecard_update_download( SdFat &sd, NCDFUI &info)
 bool notecard_update_clear() {
   J *req = notecard.newRequest("dfu.status");
   if (req == NULL) {
-    Output("NC:UPDATE New(dfu.status stop) ERR");
+    Output("NC:UPDCLR NRQ ERR");
     return false;
   }
 
   JAddStringToObject(req, "name", "user");
   JAddBoolToObject(req, "stop", true);
-  JAddStringToObject(req, "status", "Firmware verified and saved to SD; installation pending");
+  JAddStringToObject(req, "status", "Pending Reboot"); // Firmware verified and saved to SD; installation pending
 
   // sendRequestWithRetry() frees req, including on failure.
   if (!notecard.sendRequestWithRetry(req, scv.nc_rr)) {
-    Output("NC:UPDATE Clear DFU ERR");
+    Output("NC:UPDCLR ERR");
     return false;
   }
 
-  Output("NC:UPDATE DFU cleared; image staged on SD");
+  // Output("NC:UPDATE DFU cleared; image staged on SD");
   return true;
 }
 
@@ -515,7 +515,7 @@ bool notecard_update_ready(NCDFUI &info)
   J *req = notecard.newRequest("dfu.status");
 
   if (req == NULL) {
-    Output("DFU:New(status) ERR");
+    Output("DFU:(status) ERR");
     return false;
   }
 
@@ -531,7 +531,7 @@ bool notecard_update_ready(NCDFUI &info)
   }
 
   if (JHasObjectItem(rsp, "err")) {
-    sprintf (msgbuf, "DFU:status ERR %.100s", JGetString(rsp, "err"));
+    sprintf (msgbuf, "DFU:SE %.100s", JGetString(rsp, "err"));
     Output(msgbuf);
 
     notecard.deleteResponse(rsp);
@@ -556,7 +556,7 @@ bool notecard_update_ready(NCDFUI &info)
   const char *mode = JGetString(rsp, "mode");
 
   if (mode == NULL || strcmp(mode, "ready") != 0) {
-    sprintf (msgbuf, "DFU:Not ready: %.24s", mode ? mode : "unknown");
+    sprintf (msgbuf, "DFU:!RDY: %.24s", mode ? mode : "unknown");
     Output(msgbuf);
 
     notecard.deleteResponse(rsp);
@@ -574,7 +574,7 @@ bool notecard_update_ready(NCDFUI &info)
   notecard.deleteResponse(rsp);
 
   if (!valid) {
-    Output("DFU:Invalid length/CRC32 metadata");
+    Output("DFU:LEN/CRC ER");
     return false;
   }
 
@@ -591,7 +591,7 @@ bool notecard_update_ready(NCDFUI &info)
   req = notecard.newRequest("dfu.get");
 
   if (req == NULL) {
-    Output("DFU:New(get) ERR");
+    Output("DFU:GET ERR");
     return false;
   }
   JAddNumberToObject(req, "length", 0);
@@ -600,12 +600,12 @@ bool notecard_update_ready(NCDFUI &info)
 
   if (rsp == NULL) {
     notecard_exists = false;
-    Output("DFU:get probe NO RESPONSE");
+    Output("DFU:GET NR"); // No Response
     return false;
   }
 
   if (JHasObjectItem(rsp, "err")) {
-    sprintf (msgbuf, "DFU:Not readable: %.100s", JGetString(rsp, "err"));
+    sprintf (msgbuf, "DFU:NR:%.100s", JGetString(rsp, "err"));
     Output(msgbuf);
 
     notecard.deleteResponse(rsp);
@@ -616,7 +616,7 @@ bool notecard_update_ready(NCDFUI &info)
 
   info = candidate;
 
-  sprintf (msgbuf, "DFU:READY bytes=%lu CRC32=%08lX", static_cast<unsigned long>(info.length), static_cast<unsigned long>(info.crc32));
+  sprintf (msgbuf, "DFU:RDY SZ=%lu CRC=%08lX", static_cast<unsigned long>(info.length), static_cast<unsigned long>(info.crc32));
   Output(msgbuf);
 
   return true;
@@ -629,12 +629,12 @@ bool notecard_update_ready(NCDFUI &info)
  */
 void notecard_dfu_check() {
   if (notecard_exists && scv.nc_dfu && ((int32_t)(millis() - nc_dfu_check_time) >= 0)) {
-    Output("DFU:Check");
+    Output("DFU:CHK");
     if (notecard_update_ready(Notecard_DFU_Info)) {
       if (notecard_update_download(SD, Notecard_DFU_Info)) {
         notecard_update_clear(); // Tell NoteCard the update was good.
                                  // The reboot from installing the firmware and startup hubsync will do the push and tell NoteHub we have updated. 
-        Output("DFU:Rebooting");  
+        Output("DFU:RBT");  
         delay(1000);
         DeviceReset();
       }

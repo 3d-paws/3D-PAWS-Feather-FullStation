@@ -249,11 +249,8 @@ void DS_TakeReading() {
  *=======================================================================================================================
  */
 float DS_Median() {
-  int i;
-  
   mysort(dg_buckets, DG_BUCKETS);
-  i = (DG_BUCKETS+1) / 2 - 1; // -1 as array indexing in C starts from 0
-  
+  int i = (DG_BUCKETS+1) / 2 - 1; // -1 as array indexing in C starts from 0
   return (dg_buckets[i]); 
 }
 

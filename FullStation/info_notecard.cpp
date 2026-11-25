@@ -3,9 +3,9 @@
  *  info_notecard.cpp - Station Information notecard support Functions
  * ======================================================================================================================
  */
-#include <Arduino.h>
-#include <SdFat.h>
-#include <RTClib.h>
+//#include <Arduino.h>
+//#include <SdFat.h>
+//#include <RTClib.h>
 
 #include "include/ssbits.h"
 #include "include/eeprom.h"
@@ -34,6 +34,7 @@
 #include "include/feather.h"
 #include "include/notecard.h"
 #include "include/main.h"
+#include "include/notecard_pi.h"
 #include "include/info_notecard.h"
 
 /*
@@ -47,7 +48,6 @@
  * Fuction Definations
  * =======================================================================================================================
  */
-
 
 /*
  * ======================================================================================================================
@@ -80,6 +80,11 @@ void INFO_TT_NoteCard() {
   sprintf (msg+strlen(msg), ",\"obsi\":\"%dm\",\"t2nt\":\"%ds\",\"drbt\":\"%dm\"",
     scv.obsi, (int)((millis()-time_to_next_obs())/1000), scv.daily_reboot);
 
+    // Lat and Lon config settings
+  if ((scv.lat_deg != 0.0) && (scv.lon_deg != 0.0)) {
+    sprintf (msg+strlen(msg), ",\"lat\":%f,\"lon\":%f", scv.lat_deg, scv.lon_deg);   
+  }
+
   // Discovered Device List
   comma="";
   sprintf (msg+strlen(msg), ",\"devs\":\"");
@@ -110,7 +115,7 @@ void INFO_TT_NoteCard() {
     sprintf (msg+strlen(msg), "%sgps(", comma);
     if (gps_valid) {
       sprintf (msg+strlen(msg), "lat:%f,lon:%f,alt:%f,sat:%d", 
-        comma, gps_lat, gps_lon, gps_altm, gps_sat);
+        gps_lat, gps_lon, gps_altm, gps_sat);
     }
     sprintf (msg+strlen(msg), ")");
     comma=","; 
@@ -120,10 +125,24 @@ void INFO_TT_NoteCard() {
   mux_info(msg, 1024, comma); // MUX SENSORS - tsm
   dsmux_info(msg, 1024, comma); // DSMUX Temperature Sensors
 
-  // Lat and Lon config settings
-  if ((scv.lat_deg != 0.0) && (scv.lon_deg != 0.0)) {
-    sprintf (msg+strlen(msg), ",\"lat\":%f,\"lon\":%f", scv.lat_deg, scv.lon_deg);   
+  // NoteCard
+  sprintf (msg+strlen(msg), ",\"nc\":{");
+  if (notecard_pi_get()){
+    sprintf (msg+strlen(msg), "\"v\":%.2f,", nc_pi.volts);
+    sprintf (msg+strlen(msg), "\"ps\":\"%s\",", nc_pi.power_state); // Power State
+    sprintf (msg+strlen(msg), "\"bcs\":%d,", nc_pi.charging);    // Battery Charging State 0, 1
+    sprintf (msg+strlen(msg), "\"t\":\"%.2f\",", nc_pi.temperature_c);
   }
+  sprintf (msg+strlen(msg), "\"prod\":\"%s\",",scv.nc_product.c_str());
+  sprintf (msg+strlen(msg), "\"mode\":\"%s\",",scv.nc_mode.c_str());
+  sprintf (msg+strlen(msg), "\"obi\":%d,",scv.nc_outbound);
+  sprintf (msg+strlen(msg), "\"ibi\":%d,",scv.nc_inbound);
+  sprintf (msg+strlen(msg), "\"dfu\":%d,",scv.nc_dfu);
+  sprintf (msg+strlen(msg), "\"doa\":%d,",scv.nc_doa);
+  sprintf (msg+strlen(msg), "\"meth\":\"%s\",",scv.nc_method.c_str());
+  sprintf (msg+strlen(msg), "\"esa\":\"%s\",",scv.nc_esim_apn.c_str());
+  sprintf (msg+strlen(msg), "\"esm\":\"%s\"",scv.nc_esim_method.c_str());
+  sprintf (msg+strlen(msg), "}");
 
   // SENSORS
   comma="";
