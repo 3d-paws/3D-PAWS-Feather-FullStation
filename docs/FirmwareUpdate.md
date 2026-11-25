@@ -1,4 +1,4 @@
-# Firmware Update via SDUBoot and Nothub DFU
+# Firmware Update via SDUBoot and Notehub DFU
 [←Top](../README.md)<BR>
 # Updating Feather Firmware
 
