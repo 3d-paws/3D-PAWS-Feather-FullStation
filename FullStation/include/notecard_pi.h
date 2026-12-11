@@ -3,6 +3,8 @@
  *  notecard_pi.h - Notecard Power Information Definations
  * ======================================================================================================================
  */
+#include "features.h"
+#if ENABLE_NOTECARD
 
 /*
  *=======================================================================================================================
@@ -49,3 +51,6 @@ extern NC_PowerInformation nc_pi;
 bool notecard_pi_set_lipo();
 bool notecard_pi_set_charging();
 bool notecard_pi_get();
+
+
+#endif // ENABLE_NOTECARD

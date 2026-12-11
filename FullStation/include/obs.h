@@ -7,7 +7,7 @@
 
 #define OBSERVATION_INTERVAL      60   // Seconds
 #define MAX_SENSORS         48
-#define MAX_OBS_SIZE  1024
+#define MAX_OBS_SIZE  1536   // Same as INFO_MSG_SIZE, so a failed WiFi INFO fits in an N2S line
 
 typedef enum {
   F_OBS, 
@@ -16,7 +16,7 @@ typedef enum {
 } OBS_TYPE;
 
 typedef struct {
-  char          id[6];       // Suport 4 character length observation names
+  char          id[10];      // Observation name, up to 9 characters (e.g. "tsmvwc-10")
   int           type;
   float         f_obs;
   int           i_obs;
@@ -29,17 +29,21 @@ typedef struct {
   time_t          ts;                   // TimeStamp
   float           bv;                   // Lipo Battery Voltage
   unsigned long   hth;                  // System Status Bits
-  SENSOR          sensor[MAX_SENSORS];
+  SENSOR          sensor[MAX_SENSORS+1];  // +1 is a scratch slot used once full, never output
 } OBSERVATION_STR;
 
 // Extern variables
 extern OBSERVATION_STR obs;
 extern char obsbuf[MAX_OBS_SIZE];
-extern float bmx_1_pressure;
 
 // Function prototypes
 void OBS_Clear();
+void OBS_Next(int &sidx);
+int  OBS_Decimals(const char *id);
+bool OBS_AppendSensors(char *buf, size_t size, bool url);
 void OBS_LOG_Add();
 void OBS_Take();
+bool OBS_Build_JSON();
 void OBS_Do();
+void OBS_Check(bool force = false);
 

@@ -21,6 +21,8 @@
  * =======================================================================================================================
  */
 SCV scv; // System Configuration Variables
+bool nv_config_notfound = false;   // Set by nv_loadConfig() when no config file exists (not an error)
+bool sd_config_notfound = false;   // Set by sd_loadConfig() when CONFIG.TXT does not exist (not an error)
 
 /*
  * ======================================================================================================================
@@ -30,6 +32,7 @@ SCV scv; // System Configuration Variables
 static const char* SD_CONFIG_FILE = "/CONFIG.TXT";
 static const char* SD_TEMP_FILE   = "/CONFIG.TMP";
 static const char* SD_BACKUP_FILE = "/CONFIG.BAK";
+static int nv_keys_set = 0;   // Keys nv_parseLine() set. sd_loadConfig() treats a CONFIG.TXT that sets none as unreadable.
 
 
 /*
@@ -71,10 +74,10 @@ int nv_op1_state() {
 int nv_op2_state() {
 
   // Option Pin 1 A4
-  if (scv.op1 == "raw") {
+  if (scv.op2 == "raw") {
     return(OP2_STATE_RAW);
   }
-  else if (scv.op1 == "voltaic") {
+  else if (scv.op2 == "voltaic") {
     return(OP2_STATE_VOLTAIC);
   }
   else { // null
@@ -89,12 +92,19 @@ int nv_op2_state() {
  */
 bool nv_parseLine(const String& line) {
     String s = line;
+    if (s.startsWith("\xEF\xBB\xBF")) {   // UTF-8 BOM some editors put at the start of the file
+        s.remove(0, 3);
+    }
     s.trim();
     if (s.length() == 0) return true;
     if (s.startsWith("#") || s.startsWith("//")) return true;
 
     int eq = s.indexOf('=');
-    if (eq < 1) return false;
+    if (eq < 1) {
+        snprintf(msgbuf, sizeof(msgbuf), "CFG:Bad line, no key=value: %.40s", s.c_str());
+        Output(msgbuf);
+        return false;
+    }
 
     String key = s.substring(0, eq);
     key.trim();
@@ -157,6 +167,7 @@ bool nv_parseLine(const String& line) {
     else if (key == "op1")          scv.op1 = val;
     else if (key == "op2")          scv.op2 = val;
     else if (key == "ds_baseline")  scv.ds_baseline = val.toInt();
+    else if (key == "qc")           scv.qc = val.toInt();
 
     // System Configuration
     else if (key == "daily_reboot") scv.daily_reboot = val.toInt();
@@ -166,8 +177,14 @@ bool nv_parseLine(const String& line) {
     else if (key == "elevation")    scv.elevation = val.toInt();
     else if (key == "lat_deg")      scv.lat_deg = val.toFloat();
     else if (key == "lon_deg")      scv.lon_deg = val.toFloat();
-    else return false;
+    else {
+        // Only the key is shown, never the value (a mistyped password key must not log the password)
+        snprintf(msgbuf, sizeof(msgbuf), "CFG:Unknown key %.32s, ignored", key.c_str());
+        Output(msgbuf);
+        return false;
+    }
 
+    nv_keys_set++;
     return true;
 }
 
@@ -195,17 +212,35 @@ static ssize_t sd_writeAll(File& fp, const char* data, size_t len) {
 
 /*
  * ======================================================================================================================
+ * nv_lineTooLong() - Report a config line that exceeds NV_LINE_MAX. buf holds the truncated line.
+ * =======================================================================================================================
+ */
+static void nv_lineTooLong(const char *buf) {
+  char key[24];
+  int i = 0;
+  while (buf[i] && buf[i] != '=' && i < (int)sizeof(key) - 1) {   // Copy just the key name
+    key[i] = buf[i];
+    i++;
+  }
+  key[i] = '\0';
+  snprintf(msgbuf, sizeof(msgbuf), "CFG:%s line > %d chars, not saved", key, NV_LINE_MAX);
+  Output(msgbuf);
+}
+
+/*
+ * ======================================================================================================================
  * sd_writeLine()
  * =======================================================================================================================
  */
 static bool sd_writeLine(File& fp, const char* fmt, ...) {
-    char buf[160];
+    char buf[NV_LINE_MAX + 2];     // 128 chars + '\n' + NUL
     va_list ap;
     va_start(ap, fmt);
     int n = vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
 
     if (n < 0 || static_cast<size_t>(n) >= sizeof(buf)) {
+        nv_lineTooLong(buf);
         return false;
     }
     return sd_writeAll(fp, buf, static_cast<size_t>(n)) == n;
@@ -217,39 +252,88 @@ static bool sd_writeLine(File& fp, const char* fmt, ...) {
  * =======================================================================================================================
  */
 bool sd_loadConfig() {
+  sd_config_notfound = false;
   if (SD_exists) {
+    if (!SD.exists(SD_CONFIG_FILE)) {
+        sd_config_notfound = true;
+        sprintf(msgbuf, "SDLC:%s NF, Using Defaults", SD_CONFIG_FILE);
+        Output(msgbuf);
+        return false;
+    }
     File fp = SD.open(SD_CONFIG_FILE, FILE_READ);
     if (!fp) {
-        sprintf(msgbuf, "SDLC:%s NF, Using Defaults", SD_CONFIG_FILE);
+        sprintf(msgbuf, "SDLC:%s OPEN ERR", SD_CONFIG_FILE);   // Exists but unreadable - do not overwrite it
         Output(msgbuf);
         return false;
     }
     sprintf(msgbuf, "SDLC:%s Found", SD_CONFIG_FILE);
     Output(msgbuf);
 
+    // fp.read() returns -1 for two different things: the end of the file, and a read error
+    // (bad sector, loose or removed card). Looking at the -1 alone, a read error partway through
+    // the file looks like a normal end of file. Only the lines before the error would be parsed,
+    // and the partial config would then be saved over the good copy in EEPROM.
+    // To tell them apart, count the bytes read and compare against the file size taken when the
+    // file was opened. Reading stops at the file size, so a -1 before that point is a read error.
+    uint64_t fileSize  = fp.size();
+    uint64_t bytesRead = 0;
+    nv_keys_set = 0;
     String line;
+    bool skipLine = false;
 
-    while (true) {
+    while (bytesRead < fileSize) {
         int c = fp.read();
         if (c < 0) {
-            break;
+            break;            // EOF or read error, bytesRead vs fileSize below says which
         }
+        bytesRead++;
 
         char ch = static_cast<char>(c);
 
         if (ch == '\n') {
-            nv_parseLine(line);
+            if (!skipLine) {
+                nv_parseLine(line);
+            }
             line = "";
-        } else if (ch != '\r') {
-            line += ch;
+            skipLine = false;
+        } else if (ch != '\r' && !skipLine) {
+            if (line.length() >= NV_LINE_MAX) {
+                sprintf(msgbuf, "SDLC:Skipping line exceeding %d bytes", NV_LINE_MAX);
+                Output(msgbuf);
+                line = "";
+                skipLine = true;
+            }
+            else {
+                line += ch;
+            }
         }
     }
 
-    if (line.length() > 0) {
+    if (bytesRead < fileSize) {
+        // Read error before the end of the file. Do not use a partial config, it would be saved to EEPROM.
+        // sd_config_notfound stays false, so nv_scv_init() runs on the EEPROM config and saves nothing.
+        fp.close();
+        sprintf(msgbuf, "SDLC:%s READ ERR %lu/%lu", SD_CONFIG_FILE,
+          (unsigned long) bytesRead, (unsigned long) fileSize);
+        Output(msgbuf);
+        scv = SCV();          // Discard lines already parsed, back to defaults
+        return false;
+    }
+
+    if (!skipLine && line.length() > 0) {
         nv_parseLine(line);
     }
 
     fp.close();
+
+    if (nv_keys_set == 0) {
+        // Empty file, CR-only line endings (one line over NV_LINE_MAX), or only comments/unknown keys.
+        // Treat as unreadable: nv_scv_init() then runs on the EEPROM config and saves nothing.
+        sprintf(msgbuf, "SDLC:%s NO CFG KEYS", SD_CONFIG_FILE);
+        Output(msgbuf);
+        scv = SCV();
+        return false;
+    }
     return true;
   }
   else {
@@ -411,6 +495,7 @@ bool sd_saveConfig() {
   ok &= sd_writeLine(fp, "op1=%s\n",          scv.op1.c_str());
   ok &= sd_writeLine(fp, "op2=%s\n",          scv.op2.c_str());
   ok &= sd_writeLine(fp, "ds_baseline=%d\n",  scv.ds_baseline);
+  ok &= sd_writeLine(fp, "qc=%d\n",           scv.qc);
 
   // System Configuration
   ok &= sd_writeLine(fp, "daily_reboot=%d\n", scv.daily_reboot);
@@ -468,13 +553,14 @@ ssize_t nv_writeAll(int fd, const char *data, size_t length) {
  * =======================================================================================================================
  */
 static bool nv_writeLine(int fd, const char* fmt, ...) {
-    char buf[160];
+    char buf[NV_LINE_MAX + 2];     // 128 chars + '\n' + NUL
     va_list ap;
     va_start(ap, fmt);
     int n = vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
 
     if (n < 0 || static_cast<size_t>(n) >= sizeof(buf)) {
+        nv_lineTooLong(buf);
         return false;
     }
     return nv_writeAll(fd, buf, static_cast<size_t>(n)) == n;
@@ -522,18 +608,20 @@ void nv_DumpConfigLine(const String &line) {
  * ======================================================================================================================
  * nv_loadConfig() - Load and parse CONFIG.TXT.
  * Ignores carriage returns and handles a final line without a newline.
- * Skips lines exceeding 128 bytes, excluding CR/LF.
+ * Skips lines exceeding NV_LINE_MAX bytes, excluding CR/LF.
  * Uses the existing application function nv_parseLine().
  * ======================================================================================================================
  */
 bool nv_loadConfig() {
-  static constexpr size_t MAX_LINE_BYTES = 128;
+  static constexpr size_t MAX_LINE_BYTES = NV_LINE_MAX;
 
+  nv_config_notfound = false;
   int fd = epfs_Open(EPFS_CONFIG_NAME, O_RDONLY);
 
   if (fd < 0) {
     if (epfs_errno == EPFS_ENOENT) {
       Output("EPFS Load:Config NF, Using Defaults");
+      nv_config_notfound = true;
     }
     else {
       Output("EPFS Load:Open failed");
@@ -553,6 +641,7 @@ bool nv_loadConfig() {
     if (count < 0) {
       epfs_Close(fd);
       Output("EPFS Load:Read failed");
+      scv = SCV();          // Discard lines already parsed, back to defaults
       return false;
     }
 
@@ -571,7 +660,8 @@ bool nv_loadConfig() {
     }
     else if (ch != '\r' && !skipLine) {
       if (line.length() >= MAX_LINE_BYTES) {
-        Output("EPFS Load:Skipping line exceeding 128 bytes");
+        sprintf(msgbuf, "EPFS Load:Skipping line exceeding %d bytes", NV_LINE_MAX);
+        Output(msgbuf);
 
         // Discard the entire line, including its buffered prefix.
         line = "";
@@ -611,7 +701,8 @@ bool nv_saveConfig() {
   if (fd < 0) {
     Output("EPFS Save:Open:TMP failed");
     return false;
-  } 
+  }
+  epfs_errno = EPFS_OK;   // epfs_errno is only set on errors. Clear it so an ENOSPC below is from this save.
   bool ok = true;
 
   // Feather M0 LoRaWAN Board
@@ -670,6 +761,7 @@ bool nv_saveConfig() {
   ok &= nv_writeLine(fd, "op1=%s\n",          scv.op1.c_str());
   ok &= nv_writeLine(fd, "op2=%s\n",          scv.op2.c_str());
   ok &= nv_writeLine(fd, "ds_baseline=%d\n",  scv.ds_baseline);
+  ok &= nv_writeLine(fd, "qc=%d\n",           scv.qc);
 
   // System Configuration
   ok &= nv_writeLine(fd, "daily_reboot=%d\n", scv.daily_reboot);
@@ -680,6 +772,9 @@ bool nv_saveConfig() {
   ok &= nv_writeLine(fd, "lat_deg=%.6f\n",    scv.lat_deg);
   ok &= nv_writeLine(fd, "lon_deg=%.6f\n",    scv.lon_deg);
 
+  // Config did not fit in the EPFS slot. Checked before epfs_Sync(), which could set another error.
+  bool nospace = (epfs_errno == EPFS_ENOSPC);
+
   // Commit buffered file data and filesystem metadata.
   if (epfs_Sync(fd) < 0) {
     ok = false;
@@ -688,7 +783,13 @@ bool nv_saveConfig() {
   if (!ok) {
     epfs_Close(fd);
     epfs_Unlink(EPFS_TEMP_NAME);
-    Output("EPFS Save:Write:TMP failed");
+    if (nospace) {
+      sprintf (Buffer32Bytes, "EPFS Save:CONFIG > %d bytes", EPFS_FILE_CAPACITY);
+      Output(Buffer32Bytes);
+    }
+    else {
+      Output("EPFS Save:Write:TMP failed");
+    }
     return false;
   }
 
@@ -737,29 +838,29 @@ void nv_printCfg() {
         // OTAA
         {"otaa_joineui", "%s",  scv.otaa_joineui.c_str()},
         {"otaa_deveui", "%s",   scv.otaa_deveui.c_str()},
-        {"otaa_appkey", "%s",   scv.otaa_appkey.c_str()},
+        {"otaa_appkey", "%S",   scv.otaa_appkey.c_str()},
         // ABP
         {"abp_devaddr", "%s",   scv.abp_devaddr.c_str()},
-        {"abp_nwkskey", "%s",   scv.abp_nwkskey.c_str()},
-        {"abp_appskey", "%s",   scv.abp_appskey.c_str()},
+        {"abp_nwkskey", "%S",   scv.abp_nwkskey.c_str()},
+        {"abp_appskey", "%S",   scv.abp_appskey.c_str()},
 
         // Feather M0 WiFi Board
         {"wifi_ssid", "%s",     scv.wifi_ssid.c_str()},
-        {"wifi_pw", "%s",       scv.wifi_pw.c_str()},
-        {"wifi_wepkey", "%s",   scv.wifi_wepkey.c_str()},
+        {"wifi_pw", "%S",       scv.wifi_pw.c_str()},
+        {"wifi_wepkey", "%S",   scv.wifi_wepkey.c_str()},
 
         // Log Server - For example a CHORDS web server
         {"ls_fqdn", "%s",       scv.ls_fqdn.c_str()},
         {"ls_port", "%d",       &scv.ls_port},
         {"ls_urlpath", "%s",    scv.ls_urlpath.c_str()},
-        {"ls_apikey", "%s",     scv.ls_apikey.c_str()},
+        {"ls_apikey", "%S",     scv.ls_apikey.c_str()},
         {"ls_instr_id", "%d",   &scv.ls_instr_id},
 
         // Info Server
         {"is_fqdn", "%s",       scv.is_fqdn.c_str()},
         {"is_port", "%d",       &scv.is_port},
         {"is_urlpath", "%s",    scv.is_urlpath.c_str()},
-        {"is_apikey", "%s",     scv.is_apikey.c_str()},
+        {"is_apikey", "%S",     scv.is_apikey.c_str()},
 
         // Time Server
         {"ts_fqdn", "%s",       scv.ts_fqdn.c_str()},
@@ -780,7 +881,7 @@ void nv_printCfg() {
         {"nc_esim_apn", "%s",   scv.nc_esim_apn.c_str()},
         {"nc_esim_method", "%s",scv.nc_esim_method.c_str()},
         {"nc_wifi_ssid", "%s",  scv.nc_wifi_ssid.c_str()},
-        {"nc_wifi_pw", "%s",    scv.nc_wifi_pw.c_str()},
+        {"nc_wifi_pw", "%S",    scv.nc_wifi_pw.c_str()},
 
         // Instruments
         {"aqs", "%d",           &scv.aqs},
@@ -789,6 +890,7 @@ void nv_printCfg() {
         {"op1", "%s",           scv.op1.c_str()},
         {"op2", "%s",           scv.op2.c_str()},
         {"ds_baseline", "%d",   &scv.ds_baseline},
+        {"qc", "%d",            &scv.qc},
 
         // System Configuration
         {"daily_reboot", "%d",  &scv.daily_reboot},
@@ -803,7 +905,20 @@ void nv_printCfg() {
     Output("NV Settings:");
 
     for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
-        if (strcmp(items[i].fmt, "%s") == 0) {
+        if (strcmp(items[i].fmt, "%S") == 0) {          // Secret: never print in full
+            const char *s = (const char*)items[i].ptr;
+            size_t len = strlen(s);
+            if (len == 0) {
+                snprintf(msgbuf, sizeof(msgbuf), "%s=", items[i].key);
+            }
+            else if (len > 8) {
+                snprintf(msgbuf, sizeof(msgbuf), "%s=****%s", items[i].key, s + len - 4);
+            }
+            else {
+                snprintf(msgbuf, sizeof(msgbuf), "%s=****", items[i].key);
+            }
+        }
+        else if (strcmp(items[i].fmt, "%s") == 0) {
             snprintf(msgbuf, sizeof(msgbuf), "%s=%s", items[i].key, (const char*)items[i].ptr);
         }
         else if (strcmp(items[i].fmt, "%ld") == 0) {
@@ -897,6 +1012,10 @@ void nv_scv_check() {
       Output("DS_BASELINE:Set to 0");
       scv.ds_baseline = 0;
     }
+    if ((scv.qc != 0) && (scv.qc != 1)) {
+      Output("QC:Set to 0");
+      scv.qc = 0;
+    }
 
     // Option Pin 1 A4
     int op1_state = nv_op1_state();
@@ -946,21 +1065,51 @@ void nv_scv_check() {
 
 /*
  * ======================================================================================================================
+ * nv_loadConfig_retry() - Try nv_loadConfig() up to 3 times. A missing config file is not retried.
+ * ======================================================================================================================
+ */
+bool nv_loadConfig_retry() {
+  if (!eeprom_exists) {
+    return (false);          // No EEPROM, nothing to read
+  }
+
+  for (int i = 0; i < 3; i++) {
+    if (nv_loadConfig()) {
+      return (true);
+    }
+    if (nv_config_notfound) {
+      return (false);        // No config file, retrying won't help
+    }
+    delay(100);
+  }
+  return (false);
+}
+
+/*
+ * ======================================================================================================================
  * nv_scv_init() - address where we are getting our configuration from.
  * =======================================================================================================================
  */
 void nv_scv_init() {
-  if (eeprom_exists) {  
-    epfs_Begin();
+  if (eeprom_exists) {
+    if (!epfs_Begin()) {
+      Output("EPFS:Begin ERR");
+    }
     epfs_PrintInfo();
   }
 
   if (!SD_exists) {
-    if (!nv_loadConfig()) {
+    if (!nv_loadConfig_retry()) {
       Output ("SCV Using Defaults");
       nv_scv_check();
       if (eeprom_exists) {
-        (nv_saveConfig()) ? Output ("EPSaveNew:OK") : Output ("EPSaveNew:ERR");
+        if (nv_config_notfound) {
+          // Only create a new config when none exists. A read error must not replace a good config.
+          (nv_saveConfig()) ? Output ("EPSaveNew:OK") : Output ("EPSaveNew:ERR");
+        }
+        else {
+          Output ("EPCFG:Read ERR, Defaults NOT Saved");
+        }
       }
     }
     else {
@@ -979,20 +1128,34 @@ void nv_scv_init() {
         (nv_saveConfig()) ? Output ("EPUpdate:OK") : Output ("EPUpdate:ERR");
       }
     }
+    else if (!sd_config_notfound) {
+      // CONFIG.TXT exists but could not be read. Don't overwrite it, and don't push anything to EEPROM.
+      // Run on the EEPROM config if we can read it, otherwise defaults.
+      if (!nv_loadConfig_retry()) {
+        Output ("SCV Using Defaults");
+      }
+      nv_scv_check();
+      Output ("SDCFG:Read ERR, Nothing Saved");
+    }
     else {
       // SD is online and no SD CFG File. See if we have NV CFG to use.
-      if (nv_loadConfig()) {
+      if (nv_loadConfig_retry()) {
         // We read the NV config so Make a new SD config file.
         nv_scv_check();
         (sd_saveConfig()) ? Output ("SDSaveNew:OK") : Output ("SDSaveNew:ERR");
       }
-      else {
+      else if (!eeprom_exists || nv_config_notfound) {
         // We have no config file in SD or EP. Use defaults and save to these locations
         nv_scv_check();
         (sd_saveConfig()) ? Output ("SDSaveNew:OK") : Output ("SDSaveNew:ERR");
         if (eeprom_exists) {
           (nv_saveConfig()) ? Output ("EPSaveNew:OK") : Output ("EPSaveNew:ERR");
         }
+      }
+      else {
+        // EEPROM config exists but could not be read. Run on defaults this boot, don't save them anywhere.
+        nv_scv_check();
+        Output ("EPCFG:Read ERR, Defaults NOT Saved");
       }
     }
   }

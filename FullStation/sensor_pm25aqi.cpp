@@ -31,7 +31,6 @@ Adafruit_PM25AQI pmaq = Adafruit_PM25AQI();
 bool PM25AQI_exists = false;
 
 int AQSWarmUpTime = 35;                 // Seconds to wait wile sensor warms up from sleep
-int AQS_Correction = 0;                 // This will set to 30500ms for time we wait for sensor to initialize
 
 
 /*
@@ -50,6 +49,8 @@ void pm25aqi_1m_clear() {
     pm25aqi_1m_obs[i].e10 = 0;
     pm25aqi_1m_obs[i].e25 = 0;
     pm25aqi_1m_obs[i].e100 = 0;
+    pm25aqi_1m_obs[i].s25 = 0;
+    pm25aqi_1m_obs[i].valid = false;
   }
 }
 
@@ -62,6 +63,7 @@ void pm25aqi_clear() {
   pm25aqi_obs.e10 = 0;
   pm25aqi_obs.e25 = 0;
   pm25aqi_obs.e100 = 0;
+  pm25aqi_obs.s25 = 0;
   pm25aqi_obs.count = 0;
   pm25aqi_obs.fail_count = 0;
 }
@@ -75,14 +77,33 @@ void pm25aqi_Produce_1m_Average() {
   if (PM25AQI_exists) {
     pm25aqi_clear();
     for (int i=0; i<PM25AQI_1M_BUCKETS; i++) {
-      pm25aqi_obs.e10  += pm25aqi_1m_obs[i].e10;
-      pm25aqi_obs.e25  += pm25aqi_1m_obs[i].e25;
-      pm25aqi_obs.e100 += pm25aqi_1m_obs[i].e100;
+      if (pm25aqi_1m_obs[i].valid) {
+        pm25aqi_obs.count++;
+        pm25aqi_obs.e10  += pm25aqi_1m_obs[i].e10;
+        pm25aqi_obs.e25  += pm25aqi_1m_obs[i].e25;
+        pm25aqi_obs.e100 += pm25aqi_1m_obs[i].e100;
+        pm25aqi_obs.s25  += pm25aqi_1m_obs[i].s25;
+      }
+      else {
+        pm25aqi_obs.fail_count++;
+      }
     }
-    // Do average
-    pm25aqi_obs.e10  = (pm25aqi_obs.e10  / PM25AQI_1M_BUCKETS);
-    pm25aqi_obs.e25  = (pm25aqi_obs.e25  / PM25AQI_1M_BUCKETS);
-    pm25aqi_obs.e100 = (pm25aqi_obs.e100 / PM25AQI_1M_BUCKETS); 
+
+    if (pm25aqi_obs.fail_count > pm25aqi_obs.count) {
+      // More than half of the last 60 samples are missing - same rule as AQS mode
+      Output("PM:FAIL");
+      pm25aqi_obs.e10  = -999;
+      pm25aqi_obs.e25  = -999;
+      pm25aqi_obs.e100 = -999;
+      pm25aqi_obs.s25  = -999;
+    }
+    else {
+      // Average only the good samples
+      pm25aqi_obs.e10  = (pm25aqi_obs.e10  / pm25aqi_obs.count);
+      pm25aqi_obs.e25  = (pm25aqi_obs.e25  / pm25aqi_obs.count);
+      pm25aqi_obs.e100 = (pm25aqi_obs.e100 / pm25aqi_obs.count);
+      pm25aqi_obs.s25  = (pm25aqi_obs.s25  / pm25aqi_obs.count);
+    }
   }
 }
 
@@ -99,8 +120,14 @@ void pm25aqi_TakeReading() {
       pm25aqi_1m_obs[pm25aqi_1m_bucket].e10  = aqid.pm10_env;
       pm25aqi_1m_obs[pm25aqi_1m_bucket].e25  = aqid.pm25_env;
       pm25aqi_1m_obs[pm25aqi_1m_bucket].e100 = aqid.pm100_env;
-      pm25aqi_1m_bucket = (pm25aqi_1m_bucket+1) % PM25AQI_1M_BUCKETS; // Advance bucket index for next reading
+      pm25aqi_1m_obs[pm25aqi_1m_bucket].s25  = aqid.pm25_standard;
+      pm25aqi_1m_obs[pm25aqi_1m_bucket].valid = true;
     }
+    else {
+      // Mark this second missing so old readings age out of the 60 second window
+      pm25aqi_1m_obs[pm25aqi_1m_bucket].valid = false;
+    }
+    pm25aqi_1m_bucket = (pm25aqi_1m_bucket+1) % PM25AQI_1M_BUCKETS; // Advance every second, good read or not
   }
 }
 
@@ -138,6 +165,7 @@ void pm25aqi_TakeReading_AQS() {
         pm25aqi_obs.e10  += aqid.pm10_env;
         pm25aqi_obs.e25  += aqid.pm25_env;
         pm25aqi_obs.e100 += aqid.pm100_env;
+        pm25aqi_obs.s25  += aqid.pm25_standard;
       }
       else {
         pm25aqi_obs.fail_count++;
@@ -152,6 +180,7 @@ void pm25aqi_TakeReading_AQS() {
       pm25aqi_obs.e10 = -999;
       pm25aqi_obs.e25 = -999;
       pm25aqi_obs.e100 = -999;
+      pm25aqi_obs.s25 = -999;
     }
     else {
       // Do average
@@ -159,6 +188,7 @@ void pm25aqi_TakeReading_AQS() {
       pm25aqi_obs.e10  = (pm25aqi_obs.e10 / pm25aqi_obs.count);
       pm25aqi_obs.e25  = (pm25aqi_obs.e25 / pm25aqi_obs.count);
       pm25aqi_obs.e100 = (pm25aqi_obs.e100 / pm25aqi_obs.count); 
+      pm25aqi_obs.s25  = (pm25aqi_obs.s25 / pm25aqi_obs.count);
     }
   }
 }
@@ -184,19 +214,25 @@ void pm25aqi_obs_do(int &sidx) {
     strcpy (obs.sensor[sidx].id, "pm1e10");
     obs.sensor[sidx].type = I_OBS;
     obs.sensor[sidx].i_obs = pm25aqi_obs.e10;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
 
     // Atmospheric Environmental PM2.5 concentration unit µg m3
     strcpy (obs.sensor[sidx].id, "pm1e25");
     obs.sensor[sidx].type = I_OBS;
     obs.sensor[sidx].i_obs = pm25aqi_obs.e25;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
 
     // Atmospheric Environmental PM10.0 concentration unit µg m3
     strcpy (obs.sensor[sidx].id, "pm1e100");
     obs.sensor[sidx].type = I_OBS;
     obs.sensor[sidx].i_obs = pm25aqi_obs.e100;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
+
+    // Standard Particle (CF=1) PM2.5 concentration unit µg m3
+    strcpy (obs.sensor[sidx].id, "pm1s25");
+    obs.sensor[sidx].type = I_OBS;
+    obs.sensor[sidx].i_obs = pm25aqi_obs.s25;
+    OBS_Next(sidx);
 
     // Clear readings
     pm25aqi_clear();
@@ -205,14 +241,14 @@ void pm25aqi_obs_do(int &sidx) {
 
 /* 
  *=======================================================================================================================
- * pm25aqi_info() - add to msg htu sensor, Passing msg ptr, msg bubber sz, and pointer to comma
+ * pm25aqi_info() - add to msg PM25AQI sensor, Passing msg ptr, msg bubber sz, and pointer to comma
  *=======================================================================================================================
  */
 void pm25aqi_info(char *rest, int size, const char *&comma) {
 
   if (PM25AQI_exists) {
     int used = strlen(rest);
-    int n = sprintf (Buffer32Bytes, "%sHTU", comma);
+    int n = sprintf (Buffer32Bytes, "%sPM25AQI", comma);
 
     // can we add with out over flowing?
     if ((used + n) < size) {

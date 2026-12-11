@@ -38,33 +38,40 @@ bool TSM_exists = false;
  */
 void tsm_obs_do(int &sidx) {
   if (TSM_exists) {
-    tsm.newReading();
-    delay(100);
-    float e25 = tsm.getE25();
-    float ec = tsm.getEC();
-    float vwc = tsm.getVWC();
-    float t = tsm.getTemp();
-    t = (isnan(t) || (t < QC_MIN_T)  || (t > QC_MAX_T))  ? QC_ERR_T  : t;
+    float e25 = -999.9;
+    float ec  = -999.9;
+    float vwc = -999.9;
+    float t   = QC_ERR_T;
+    // newReading() waits 300ms then returns state: -1 no response, 0 sensor error, 1 ok
+    if (tsm.newReading() == 1) {
+      e25 = tsm.getE25();
+      ec  = tsm.getEC();
+      vwc = tsm.getVWC();
+      t   = qc_temperature(tsm.getTemp());
+    }
+    else {
+      Output ("TSM:READ ERR");
+    }
 
     strcpy (obs.sensor[sidx].id, "tsme25");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) e25;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
 
     strcpy (obs.sensor[sidx].id, "tsmec");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) ec;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
 
     strcpy (obs.sensor[sidx].id, "tsmvwc");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) vwc;
-    obs.sensor[sidx++].inuse = true; 
+    OBS_Next(sidx); 
 
     strcpy (obs.sensor[sidx].id, "tsmt");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) t;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
   }
 }
 

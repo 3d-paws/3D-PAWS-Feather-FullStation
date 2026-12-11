@@ -13,6 +13,9 @@
 #define DEFAULT_OBS_INTERVAL            1        // 1 minute
 #define DEFAULT_DAILY_REBOOT            22       // Set to 0 to disable feature, approx every 22 hours
 
+// Longest config line in characters, excluding CR/LF. Used by the writers and both loaders.
+#define NV_LINE_MAX                     128
+
 // The below shows what is in the CONFIG.TXT file
  typedef struct {
     // ========================
@@ -49,6 +52,7 @@
     String  wifi_ssid;
     String  wifi_pw;
     String  wifi_wepkey;                // WEPKEY can be 40bit (10 HEX Characters) or 128bit WEP key (26 HEX Characters)
+    
     // Log Server - For example a CHORDS web server
     String  ls_fqdn;
     int     ls_port=80;
@@ -115,7 +119,7 @@
     int     nc_qo_port_obs  = 10; // Port used for templated - Not in config file  
     int     nc_qo_port_info = 11; // Port used for templated - Not in config file   
 
-    int     nc_rr=1;          // Host to notecard via i2c retry count. - Not in config file
+    int     nc_rr=5;          // Host to notecard via i2c retry timeout in seconds (sendRequestWithRetry) - Not in config file
 
     String  nc_esim_apn;      // External Sim APN (your.carrier.apn)
     String  nc_esim_method="p"; // External Sim order methods
@@ -136,6 +140,7 @@
     String  op1;              // null,raw,d5m,d10m,rg2      
     String  op2;              // null,raw,voltaic
     int     ds_baseline=0;    // OP1 Distance Sensor milimeters from sensor to observation surface.
+    int     qc=0;             // 0=Disabled, 1=Enabled
 
     // ====================
     // System Configuration

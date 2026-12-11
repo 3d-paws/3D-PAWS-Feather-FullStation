@@ -3,6 +3,8 @@
  *  obs.cpp - Observation Reporting Functions
  * ======================================================================================================================
  */
+#include "include/features.h"
+
 #include "include/ssbits.h"
 #include "include/feather.h"
 #include "include/eeprom.h"
@@ -29,6 +31,9 @@
 #include "include/derived.h"
 #include "include/main.h"
 #include "include/notecard.h"
+#include "include/obs_notecard.h"
+#include "include/obs_wifi.h"
+#include "include/obs_lorawan.h"
 #include "include/obs.h"
 
 /*
@@ -39,6 +44,7 @@
 OBSERVATION_STR obs;
 char obsbuf[MAX_OBS_SIZE];      // Url that holds observations for HTTP GET
 char *obsp;                     // Pointer to obsbuf
+int obs_dropped = 0;            // Observations dropped because all MAX_SENSORS slots were in use
 
 
 /*
@@ -61,53 +67,88 @@ void OBS_Clear() {
 
 /*
  * ======================================================================================================================
- * OBS_N2S_Add_WiFi() - Save OBS to N2S file
+ * OBS_Next() - Mark the current observation in use and advance sidx.
+ *              Once all MAX_SENSORS slots are used, sidx stays at MAX_SENSORS. That is a scratch slot
+ *              (obs.sensor has MAX_SENSORS+1 entries) that is never output, so further observations are dropped
+ *              instead of writing past the end of the array.
  * ======================================================================================================================
  */
-void OBS_N2S_Add_WiFi() {
-  if (obs.inuse) {     // Sanity check
-    char ts[32];
-   
-    memset(obsbuf, 0, sizeof(obsbuf));
-
-    // Modify System Status and Set From Need to Send file bit
-    obs.hth |= SSB_FROM_N2S; // Turn On Bit
-
-    tm *dt = gmtime(&obs.ts);
-    sprintf (obsbuf, "%s?key=%s&instrument_id=%d&",
-      scv.ls_urlpath.c_str(), scv.ls_apikey.c_str(), scv.ls_instr_id);
-    sprintf (obsbuf+strlen(obsbuf), "devid=%s&at=%d-%02d-%02dT%02d%%3A%02d%%3A%02d",
-      DeviceID,
-      dt->tm_year+1900, dt->tm_mon+1,  dt->tm_mday,
-      dt->tm_hour, dt->tm_min, dt->tm_sec);
-    sprintf (obsbuf+strlen(obsbuf), "&bv=%.2f",obs.bv); 
-    sprintf (obsbuf+strlen(obsbuf), "&hth=%d", obs.hth);
-   
-    for (int s=0; s<MAX_SENSORS; s++) {
-      if (obs.sensor[s].inuse) {
-        switch (obs.sensor[s].type) {
-          case F_OBS :
-            sprintf (obsbuf+strlen(obsbuf), "&%s=%.1f", obs.sensor[s].id, obs.sensor[s].f_obs);
-            break;
-          case I_OBS :
-            sprintf (obsbuf+strlen(obsbuf), "&%s=%d", obs.sensor[s].id, obs.sensor[s].i_obs);
-            break;
-          case U_OBS :
-            sprintf (obsbuf+strlen(obsbuf), "&%s=%u", obs.sensor[s].id, obs.sensor[s].i_obs);
-            break;
-          default : // Should never happen
-            Output ("WhyAmIHere?");
-            break;
-        }
-      }
-    }
-    Serial_writeln (obsbuf);
-    SD_NeedToSend_Add(obsbuf); // Save to N2F File
-    Output("OBS-> N2S");
+void OBS_Next(int &sidx) {
+  if (sidx < MAX_SENSORS) {
+    obs.sensor[sidx++].inuse = true;
   }
   else {
-    Output("OBS->N2S OBS:Empty");
+    obs_dropped++;
   }
+}
+
+/*
+ * ======================================================================================================================
+ * OBS_Decimals() - Decimal places used when a float observation is printed. Default 1.
+ *   Tags whose sensor resolves finer than 0.1 and where that matters get more.
+ *   Used by OBS_AppendSensors() and OBS_Send_LoRaWAN() so every output has the same precision.
+ * ======================================================================================================================
+ */
+int OBS_Decimals(const char *id) {
+  static const struct { const char *id; int dp; } table[] = {
+    {"vbv",    2},   // Voltaic battery volts, 0-3.3V ADC, 0.1V is ~3% of range (bv is also %.2f)
+    {"ltruvi", 2},   // UV index, low values collapse to 0.0 / 0.1 at 1 decimal
+  };
+  for (size_t i = 0; i < sizeof(table)/sizeof(table[0]); i++) {
+    if (strcmp(id, table[i].id) == 0) {
+      return (table[i].dp);
+    }
+  }
+  return (1);
+}
+
+/*
+ * ======================================================================================================================
+ * OBS_AppendSensors() - Append every in-use sensor to buf as JSON (,"id":v) or URL (&id=v).
+ *   Used by OBS_LOG_Add(), OBS_Build_JSON(), OBS_Build_WiFi() and OBS_N2S_Add_WiFi().
+ *   Never writes past size; always leaves room for a closing "}" and the NUL.
+ *   When the buffer is full: that sensor is left out, the loop moves on in case a shorter one still fits,
+ *   and OBS:BUF FULL is printed once. The observation still goes out with every sensor that fit.
+ *   Returns false if any were left out.
+ * ======================================================================================================================
+ */
+bool OBS_AppendSensors(char *buf, size_t size, bool url) {
+  size_t used = strlen(buf);
+  bool all = true;
+  char item[64];
+
+  for (int s=0; s<MAX_SENSORS; s++) {
+    if (!obs.sensor[s].inuse) continue;
+
+    switch (obs.sensor[s].type) {
+      case F_OBS :
+        snprintf (item, sizeof(item), url ? "&%s=%.*f" : ",\"%s\":%.*f",
+                  obs.sensor[s].id, OBS_Decimals(obs.sensor[s].id), obs.sensor[s].f_obs);
+        break;
+      case I_OBS :
+        snprintf (item, sizeof(item), url ? "&%s=%d" : ",\"%s\":%d", obs.sensor[s].id, obs.sensor[s].i_obs);
+        break;
+      case U_OBS :
+        snprintf (item, sizeof(item), url ? "&%s=%lu" : ",\"%s\":%lu", obs.sensor[s].id, obs.sensor[s].u_obs);
+        break;
+      default : // Should never happen
+        Output ("WhyAmIHere?");
+        continue;
+    }
+
+    size_t n = strlen(item);
+    if ((used + n + 2) > size) {          // +2 = closing "}" and NUL
+      all = false;
+      continue;                           // Skip it, a shorter one later may still fit
+    }
+    memcpy (buf + used, item, n + 1);
+    used += n;
+  }
+
+  if (!all) {
+    Output ("OBS:BUF FULL");
+  }
+  return (all);
 }
 
 /*
@@ -135,26 +176,9 @@ void OBS_LOG_Add() {
       dt->tm_hour, dt->tm_min, dt->tm_sec);
       
     sprintf (obsbuf+strlen(obsbuf), ",\"bv\":%.2f", obs.bv); 
-    sprintf (obsbuf+strlen(obsbuf), ",\"hth\":%d", obs.hth);
+    sprintf (obsbuf+strlen(obsbuf), ",\"hth\":%lu", obs.hth);
     
-    for (int s=0; s<MAX_SENSORS; s++) {
-      if (obs.sensor[s].inuse) {
-        switch (obs.sensor[s].type) {
-          case F_OBS :
-            sprintf (obsbuf+strlen(obsbuf), ",\"%s\":%.1f", obs.sensor[s].id, obs.sensor[s].f_obs);
-            break;
-          case I_OBS :
-            sprintf (obsbuf+strlen(obsbuf), ",\"%s\":%d", obs.sensor[s].id, obs.sensor[s].i_obs);
-            break;
-          case U_OBS :
-            sprintf (obsbuf+strlen(obsbuf), ",\"%s\":%u", obs.sensor[s].id, obs.sensor[s].i_obs);
-            break;
-          default : // Should never happen
-            Output ("WhyAmIHere?");
-            break;
-        }
-      }
-    }
+    OBS_AppendSensors(obsbuf, sizeof(obsbuf), false);   // JSON: ,"id":value
     sprintf (obsbuf+strlen(obsbuf), "}");
     
     Output("OBS->SD");
@@ -173,6 +197,7 @@ void OBS_LOG_Add() {
  */
 void OBS_Take() {
   int sidx = 0;
+  obs_dropped = 0;
   
   Output("OBS_TAKE()");
   
@@ -235,208 +260,18 @@ void OBS_Take() {
   // Dallas Sensors Temperature on mux
   dsmux_obs_do(sidx);
 
+  // Report if we ran out of observation slots
+  if (obs_dropped) {
+    sprintf (Buffer32Bytes, "OBS:FULL %d Dropped", obs_dropped);
+    Output (Buffer32Bytes);
+  }
+
   // Set this after we read all sensors. So we capture if their state changes
   obs.hth = SystemStatusBits;
 
   Output("OBS_TAKE(DONE)");
 }
 
-/*
- * ======================================================================================================================
- * OBS_Build_WiFi() - Create observation in obsbuf from structure obs for sending
- * 
- * Example at=2022-05-17T17%3A40%3A04&hth=8770 .....
- * ======================================================================================================================
- */
-bool OBS_Build_WiFi() {
-  Output("OBSBLDWIFI()"); 
-  if (obs.inuse) {     // Sanity check  
-    memset(obsbuf, 0, sizeof(obsbuf));
-    tm *dt = gmtime(&obs.ts);
-
-    sprintf (obsbuf, "%s?key=%s&instrument_id=%d&devid=%s",
-      scv.ls_urlpath.c_str(), scv.ls_apikey.c_str(), scv.ls_instr_id, DeviceID);
-
-    sprintf (obsbuf+strlen(obsbuf), "&at=%d-%02d-%02dT%02d%%3A%02d%%3A%02d",
-      dt->tm_year+1900, dt->tm_mon+1,  dt->tm_mday,
-      dt->tm_hour, dt->tm_min, dt->tm_sec);
-    sprintf (obsbuf+strlen(obsbuf), "&bv=%.2f", obs.bv); 
-    sprintf (obsbuf+strlen(obsbuf), "&hth=%d", 
-      obs.hth);  
-
-    for (int s=0; s<MAX_SENSORS; s++) {
-      if (obs.sensor[s].inuse) {
-        switch (obs.sensor[s].type) {
-          case F_OBS :
-            sprintf (obsbuf+strlen(obsbuf), "&%s=%.1f", obs.sensor[s].id, obs.sensor[s].f_obs);
-            break;
-          case I_OBS :
-            sprintf (obsbuf+strlen(obsbuf), "&%s=%d", obs.sensor[s].id, obs.sensor[s].i_obs);
-            break;
-          case U_OBS :
-            sprintf (obsbuf+strlen(obsbuf), "&%s=%u", obs.sensor[s].id, obs.sensor[s].i_obs);
-            break;
-          default : // Should never happen
-            Output ("WhyAmIHere?");
-            break;
-        }
-      }
-    }
-
-    Output("OBSBLDWIFI:OK");
-    Serial_writeln (obsbuf);
-    return (true);
-  }
-  else {
-    Output("OBSBLDWIFI:NOTINUSE");
-    return (false);
-  }
-}
-
-/*
- * ======================================================================================================================
- * OBS_Send_WiFi() - From obs structure build and send observation via wifi
- * ======================================================================================================================
- */
-void OBS_Send_WiFi() {
-  if (OBS_Build_WiFi()) {  // Build Observation to Send in obsbuf
-    // WiFi_Send() returns 0=not sent, -500=ErrorCode Not Sent, 1=Sent
-    if (WiFi_Send(obsbuf, scv.ls_fqdn.c_str(), scv.ls_port, scv.ls_urlpath.c_str(), METHOD_GET, scv.ls_apikey.c_str()) != 1) {
-      Output("FS->PUB FAILED");
-      OBS_N2S_Add_WiFi();
-      OBS_Clear();
-    }
-    else {
-      Output("FS->PUB OK");
-      OBS_Clear();
-      // Check if we have any N2S only if we have not added to the file while trying to send OBS
-      SD_N2S_Publish(); 
-    }
-  }
-}
-
-/*
- * ======================================================================================================================
- * OBS_Send_LoRaWAN() - From obs structure build and send 1 or more LoRaWAN packets as needed
- *                      The receiving side will need to use LoRaWAN deveui to identify device. 
- *                      We are not sending the devid in the observation. 
- * ======================================================================================================================
- */
-void OBS_Send_LoRaWAN() {
-  char header[32];
-  char hthbits[32];
-  char loramsg[256];
-  char sensor[16];
-  bool checkN2S=true;
-  int sensor_payload;  // LORA_PAYLOAD Buffer Size
-
-  Output("OBS_Send_LW)");
-  if (obs.inuse) {                           // Sanity check set by OBS_Take()
-    tm *dt = gmtime(&obs.ts);                // OBS_Take() has already obtained the time
-
-    memset(header, 0, sizeof(header));       // Header is included in every lora message
-    memset(loramsg, 0, sizeof(loramsg));
-    memset(hthbits, 0, sizeof(hthbits));
-    memset(obsbuf, 0, sizeof(obsbuf));       // This will be the lora payload we send
-
-    // Consider adding health to header so we can set the from N2S bit.
-    
-    // Header is included in every lora message
-    sprintf (header, "at=%d-%02d-%02dT%02d%%3A%02d%%3A%02d",         // 23 bytes
-      dt->tm_year+1900, dt->tm_mon+1,  dt->tm_mday,
-      dt->tm_hour, dt->tm_min, dt->tm_sec);
-    sprintf (hthbits, "&hth=%d", obs.hth);                           // Call it 9 bytes
-
-    sensor_payload = LORA_PAYLOAD - (strlen (header) + strlen (hthbits));
-
-    sprintf (loramsg, "&bv=%.2f", obs.bv); 
-    
-    for (int s=0; s<MAX_SENSORS; s++) {
-      if (obs.sensor[s].inuse) {
-        // sprintf (Buffer32Bytes, "PROCESSOBS=%d", s);
-        // Output(Buffer32Bytes); 
-        switch (obs.sensor[s].type) {
-          case F_OBS :
-            sprintf (sensor, "&%s=%.1f", obs.sensor[s].id, obs.sensor[s].f_obs);
-            break;
-          case I_OBS :
-            sprintf (sensor, "&%s=%d", obs.sensor[s].id, obs.sensor[s].i_obs);
-            break;
-          case U_OBS :
-            sprintf (sensor, "&%s=%u", obs.sensor[s].id, obs.sensor[s].i_obs);
-            break;
-          default : // Should never happen
-            Output ("WhyAmIHere?");
-            break;
-        }
-        
-        // Will this Sensor observation fit into loramsg - This is how we do not overflow the 256 byte loramsg structure
-        if ( (strlen(sensor) + strlen(loramsg)) <= sensor_payload) {
-          // Add the sensor to the sensors
-          sprintf (loramsg+strlen(loramsg), "%s", sensor);
-        }
-        else {       
-          Output("OBS_Send_LW:SENDING");
-          sprintf (obsbuf, "%s%s%s", header, hthbits, loramsg); // Put the parts together and send
-          Output (obsbuf);
-          if (LW_Send(obsbuf)) {
-            Output("OBS_Send_LW:SENT");
-          }
-          else {
-            Output("OBS_Send_LW:PUB FAILED");
-            sprintf (hthbits, "&hth=%d", (obs.hth | SSB_FROM_N2S)); // Turn On Bit
-
-            sprintf (obsbuf, "%s%s%s", header, hthbits, loramsg);
-            Output (obsbuf);
-            SD_NeedToSend_Add(obsbuf);
-            checkN2S = false;
-          }
-
-          // Success or fail we continue on trying to send the rest of the observations
-
-          delay(500); // Its Recommended before sending another message
-
-          // Clear buffers and add the one that would not fit
-          memset(loramsg, 0, sizeof(loramsg));
-          memset(obsbuf, 0, sizeof(obsbuf));
-          sprintf (loramsg+strlen(loramsg), "%s", sensor);
-        }
-      }
-      else {
-        // sprintf (Buffer32Bytes, "NOT INUSE=%d", s);
-        // Output(Buffer32Bytes);          
-      }
-    } // for
-
-    // There will always be something to send at this point
-    Output("OBS_Send_LW:SENDING-LAST");
-    sprintf (obsbuf, "%s%s%s", header, hthbits, loramsg); // Put the parts together and send
-    Output (obsbuf);
-
-    if (LW_Send(obsbuf)) {
-      Output("OBS_Send_LW:SENT");
-    }
-    else {
-      Output("OBS_Send_LW:PUB FAILED");
-      sprintf (hthbits, "&hth=%d", (obs.hth | SSB_FROM_N2S)); // Turn On Bit
-
-      sprintf (obsbuf, "%s%s%s", header, hthbits, loramsg);
-      Output (obsbuf);
-      SD_NeedToSend_Add(obsbuf);
-      checkN2S = false;
-    }
-    
-    OBS_Clear(); 
-
-    if (checkN2S) {
-      // Check if we have any N2S and if we have not added to the file while trying to send OBS, check
-      SD_N2S_Publish();     
-    }
-  }
-  else {
-    Output("OBS_Send_LW:NOTINUSE");
-  }
-}
 
 /*
  * ======================================================================================================================
@@ -453,72 +288,25 @@ bool OBS_Build_JSON() {
     
     sprintf (obsbuf, "{");
     sprintf (obsbuf+strlen(obsbuf),"\"devid\":\"%s\"", DeviceID);
-    sprintf (obsbuf+strlen(obsbuf), ",\"at\":\"%d-%02d-%02dT%02d%:%02d%:%02d\"",
+    sprintf (obsbuf+strlen(obsbuf), ",\"at\":\"%d-%02d-%02dT%02d:%02d:%02d\"",
       dt->tm_year+1900, dt->tm_mon+1,  dt->tm_mday, dt->tm_hour, dt->tm_min, dt->tm_sec);
 
     sprintf (obsbuf+strlen(obsbuf), ",\"bv\":%.2f", obs.bv);
-    sprintf (obsbuf+strlen(obsbuf), ",\"hth\":%d", obs.hth);
+    sprintf (obsbuf+strlen(obsbuf), ",\"hth\":%lu", obs.hth);
     
-    for (int s=0; s<MAX_SENSORS; s++) {
-      if (obs.sensor[s].inuse) {
-        switch (obs.sensor[s].type) {
-          case F_OBS :
-            sprintf (obsbuf+strlen(obsbuf), ",\"%s\":%.1f", obs.sensor[s].id, obs.sensor[s].f_obs);
-            break;
-          case I_OBS :
-            sprintf (obsbuf+strlen(obsbuf), ",\"%s\":%d", obs.sensor[s].id, obs.sensor[s].i_obs);
-            break;
-          case U_OBS :
-            sprintf (obsbuf+strlen(obsbuf), ",\"%s\":%u", obs.sensor[s].id, obs.sensor[s].i_obs);
-            break;
-          default : // Should never happen
-            Output (F("WhyAmIHere?"));
-            break;
-        }
-      }
-    }
+    OBS_AppendSensors(obsbuf, sizeof(obsbuf), false);   // JSON: ,"id":value
     sprintf (obsbuf+strlen(obsbuf), "}");
 
-    Output(F("OBS->JSON"));
+    Output("OBS->JSON");
     Serial_writeln (obsbuf);
     return (true);
   }
   else {
-    Output(F("OBS->JSON OBS:Empty"));
+    Output("OBS->JSON OBS:Empty");
     return (false);
   }
 }
 
-/*
- * ======================================================================================================================
- * OBS_Send_NoteCard() - From obs structure build and send observation via notecard
- * 
- * Notecard buffers notes in its own flash whenever the network is unavailable and delivers them once connectivity 
- * returns, so no need for N2S support
- * ======================================================================================================================
- */
-void OBS_Send_NoteCard() {
-  Output("OBS->NC");
-  if ((scv.nc_method == "c") || (scv.nc_method == "w")  || (scv.nc_method == "cw") || (scv.nc_method == "wc")) {
-    // Queue Terrestrial Transmission, no template needed
-    if (OBS_Build_JSON()) {
-      // obsbuf has the JSON of observation to send.
-
-      // Enable below for NoteCard Debug
-      // notecard_hubsync_status();  
-      // notecard_wireless_status();
-      // notecard_wifi_status();
-
-      notecard_qtt_obs(obsbuf);
-    }
-  }
-  else {
-    // Queue Non Terrestrial Transmission, must use a template because we have a satellite or lorawan notecard option
-    // notecard_qnt_obs(obsbuf);
-  }
-
-  OBS_Clear(); 
-}
 
 /*
  * ======================================================================================================================
@@ -531,16 +319,76 @@ void OBS_Do() {
   OBS_Take();           // Take an observation, fill obs data structure
   OBS_LOG_Add();        // Save Observation Data to Log file.
 
+#if ENABLE_NOTECARD
   if (notecard_exists) {
     OBS_Send_NoteCard();
   }
+#else
+  if (false) {
+  }
+#endif // ENABLE_NOTECARD
+  
+#if ENABLE_LORAWAN
   else if (LW_valid) {
     OBS_Send_LoRaWAN();
   }
+#endif // ENABLE_LORAWAN
+
+#if ENABLE_WIFI
   else if (WiFi_valid) {
     OBS_Send_WiFi();
   }
+#endif // ENABLE_WIFI
+
   else {
     // Output("No Valid Network"); // We are just logging the observations
   }
+}
+
+/*
+ * ======================================================================================================================
+ * OBS_Check() - Do an observation when one is due, at the daily rain rollover, or when forced
+ *   (daily reboot), then schedule the next one. Write to SD and send happen in OBS_Do().
+ *
+ *   The clock is checked before observing. A bad year is read a second time (a single I2C glitch
+ *   should not mark the clock bad). If it is still bad the observation is skipped and RTC_valid is
+ *   set false: loop() stops observations, gets the time from Notecard / WiFi / GPS / serial, then
+ *   resumes without a reboot and re-runs the EEPROM rain total checks.
+ *
+ *   force = true skips the due / rollover test (used by the daily reboot).
+ * ======================================================================================================================
+ */
+void OBS_Check(bool force) {
+  bool obs_due  = force || ((int32_t)(millis() - Time_of_next_obs) >= 0);
+  bool rollover = obs_due ? false : EEPROM_TimeToRollOver(); // Call once - it reads the RTC and prints "RollOverTime"
+
+  if (!obs_due && !rollover) {
+    return;
+  }
+
+  sprintf(msgbuf, "Do OBS:%lu:%lu | %d",
+          (unsigned long)millis(),
+          (unsigned long)Time_of_next_obs,
+          (int)rollover);
+  Output (msgbuf);
+
+  // Check the clock before observing
+  now = rtc.now();
+  if ((now.year() < TM_VALID_YEAR_START) || (now.year() > TM_VALID_YEAR_END)) {
+    delay(100);
+    now = rtc.now();   // Read again
+  }
+  Time_of_obs = now.unixtime();
+
+  if ((now.year() >= TM_VALID_YEAR_START) && (now.year() <= TM_VALID_YEAR_END)) {
+    OBS_Do();
+  }
+  else {
+    Output ("OBS_Do() NotRun-Bad TM, RTC INVALID");
+    RTC_valid = false;
+    SystemStatusBits |= SSB_RTC;  // Turn on Bit
+  }
+
+  Time_of_next_obs = time_to_next_obs();
+  JPO_ClearBits(); // Clear status bits from boot after we log our first observations
 }

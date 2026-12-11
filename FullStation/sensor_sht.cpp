@@ -191,8 +191,8 @@ void sht4_detail() {
  *=======================================================================================================================
  */
 void sht1_read(float &h, float &t) {
-  h = -999.9;
-  t = -999.9;
+  h = QC_ERR_RH;
+  t = QC_ERR_T;
 
   if (SHT_1_exists) {
     switch (SHT_1_type) {
@@ -200,19 +200,27 @@ void sht1_read(float &h, float &t) {
         h = sht31.readHumidity();
         t = sht31.readTemperature();
         break; 
-      case SHT_TYPE_SHT45 :
+      case SHT_TYPE_SHT45 : {
         sensors_event_t humidity, temp;
-        sht4.getEvent(&humidity, &temp);// populate temp and humidity objects with fresh data
-        t = temp.temperature;
-        h = humidity.relative_humidity;
-        break;  
+        if (sht4.getEvent(&humidity, &temp)) { // populate temp and humidity objects with fresh data
+          t = temp.temperature;
+          h = humidity.relative_humidity;
+        }
+        else {
+          // I2C or CRC failure, events were not filled. Same as SHT31 failure, qc_ maps NAN to QC_ERR
+          Output ("SHT1:READ ERR");
+          t = NAN;
+          h = NAN;
+        }
+        break;
+      }
       default: // WTF
         Output ("sht1_read (WTF)");
         return;
         break;
     }
-    h = (isnan(h) || (h < QC_MIN_RH)  || (h > QC_MAX_RH))  ? QC_ERR_RH  : h;
-    t = (isnan(t) || (t < QC_MIN_T)  || (t > QC_MAX_T))  ? QC_ERR_T  : t;
+    h = qc_humidity(h);
+    t = qc_temperature(t);
   }
 }
 
@@ -222,8 +230,8 @@ void sht1_read(float &h, float &t) {
  *=======================================================================================================================
  */
 void sht2_read(float &h, float &t) {
-  h = -999.9;
-  t = -999.9;
+  h = QC_ERR_RH;
+  t = QC_ERR_T;
 
   if (SHT_2_exists) {
     switch (SHT_2_type) {
@@ -236,8 +244,8 @@ void sht2_read(float &h, float &t) {
         return;
         break;
     }
-    h = (isnan(h) || (h < QC_MIN_RH)  || (h > QC_MAX_RH))  ? QC_ERR_RH  : h;
-    t = (isnan(t) || (t < QC_MIN_T)  || (t > QC_MAX_T))  ? QC_ERR_T  : t;
+    h = qc_humidity(h);
+    t = qc_temperature(t);
   }
 }
 
@@ -256,13 +264,13 @@ void sht_obs_do(int &sidx) {
     strcpy (obs.sensor[sidx].id, "st1");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) t;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
 
     // Humidity
     strcpy (obs.sensor[sidx].id, "sh1");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) h;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
 
     sht1_temp = t;
     sht1_humid = h; 
@@ -276,13 +284,13 @@ void sht_obs_do(int &sidx) {
     strcpy (obs.sensor[sidx].id, "st2");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) t;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
 
-    // Pressure 
+    // Humidity
     strcpy (obs.sensor[sidx].id, "sh2");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) h;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
   }
 }
 

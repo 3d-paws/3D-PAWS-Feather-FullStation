@@ -3,8 +3,11 @@
  *  notecard_dfu.cpp - Notecard Device Firmware Update Functions
  * ======================================================================================================================
  */
+#include "include/features.h"
+#if ENABLE_NOTECARD
 
 #include "include/support.h"
+#include "include/eeprom.h"
 #include "include/output.h"
 #include "include/time.h"
 #include "include/nvcf.h"
@@ -20,7 +23,7 @@
  * =======================================================================================================================
  */
 NCDFUI Notecard_DFU_Info;
-unsigned long nc_dfu_check_time=300000; // 5 minutes after boot ask note card if there is a DFU, value 5*60*1000 ms
+unsigned long nc_dfu_check_time=0; // Next DFU check (millis). Set to now in setup() for a boot check, then every nc_dfu minutes
 
 /*
  * ======================================================================================================================
@@ -243,6 +246,20 @@ static uint32_t nc_dfu_crc32(uint32_t crc, const uint8_t *data,size_t length) {
 
 /*
  * ======================================================================================================================
+ * nc_dfu_heartbeat() - Keep the watchdog fed during long DFU loops.
+ *   The download and CRC loops run outside BackGroundWork(), so nothing else calls HeartBeat().
+ *   Pulses at most once every 60s (each pulse costs 250ms).
+ * ======================================================================================================================
+ */
+static void nc_dfu_heartbeat(uint32_t &lastBeat) {
+  if ((uint32_t)(millis() - lastBeat) >= 60000UL) {
+    HeartBeat();
+    lastBeat = millis();
+  }
+}
+
+/*
+ * ======================================================================================================================
  * notecard_update_download() - Download, verify, and stage the host firmware.
  * ======================================================================================================================
  * 
@@ -309,6 +326,7 @@ bool notecard_update_download( SdFat &sd, NCDFUI &info)
 
   uint32_t offset = 0;
   uint32_t lastProgress = millis();
+  uint32_t lastBeat = millis();        // BackGroundWork() pulsed just before we got here
 
   sprintf (msgbuf, "DFU:SRT@%lu", static_cast<unsigned long>(info.length));
   Output(msgbuf);
@@ -317,6 +335,7 @@ bool notecard_update_download( SdFat &sd, NCDFUI &info)
   // Work through reading notecard file in chunks writing to SD card tmp file
   // ========================================================================
   while (offset < info.length) {
+    nc_dfu_heartbeat(lastBeat);
     uint32_t remaining = info.length - offset;
     size_t count = (remaining > sizeof(buffer)) ? sizeof(buffer) : static_cast<size_t>(remaining);
 
@@ -389,6 +408,7 @@ bool notecard_update_download( SdFat &sd, NCDFUI &info)
   uint32_t crc = 0xFFFFFFFFUL;
 
   while (remaining > 0) {
+    nc_dfu_heartbeat(lastBeat);
     size_t count = (remaining > sizeof(buffer)) ? sizeof(buffer) : static_cast<size_t>(remaining);
 
     int bytesRead = file.read(buffer, count);
@@ -525,7 +545,6 @@ bool notecard_update_ready(NCDFUI &info)
   J *rsp = notecard.requestAndResponse(req);
 
   if (rsp == NULL) {
-    notecard_exists = false;
     Output("DFU:status NO RESPONSE");
     return false;
   }
@@ -599,7 +618,6 @@ bool notecard_update_ready(NCDFUI &info)
   rsp = notecard.requestAndResponse(req);
 
   if (rsp == NULL) {
-    notecard_exists = false;
     Output("DFU:GET NR"); // No Response
     return false;
   }
@@ -628,17 +646,34 @@ bool notecard_update_ready(NCDFUI &info)
  * ======================================================================================================================
  */
 void notecard_dfu_check() {
+  // Set when UPDATE.BIN is staged but the Notecard did not accept the dfu.status stop.
+  // The next check retries only the clear; it does not download the image again.
+  static bool clear_pending = false;
+
   if (notecard_exists && scv.nc_dfu && ((int32_t)(millis() - nc_dfu_check_time) >= 0)) {
     Output("DFU:CHK");
-    if (notecard_update_ready(Notecard_DFU_Info)) {
-      if (notecard_update_download(SD, Notecard_DFU_Info)) {
-        notecard_update_clear(); // Tell NoteCard the update was good.
-                                 // The reboot from installing the firmware and startup hubsync will do the push and tell NoteHub we have updated. 
-        Output("DFU:RBT");  
+    bool staged = clear_pending;
+    if (!staged && notecard_update_ready(Notecard_DFU_Info)) {
+      staged = notecard_update_download(SD, Notecard_DFU_Info);
+    }
+    if (staged) {
+      if (notecard_update_clear()) { // Tell NoteCard the update was good.
+                                     // The reboot from installing the firmware and startup hubsync will do the push and tell NoteHub we have updated.
+        clear_pending = false;
+        Output("DFU:RBT");
+        EEPROM_SaveUnreportedRain();
         delay(1000);
         DeviceReset();
+      }
+      else {
+        // Do not reboot. The Notecard would still report "ready" after the install, and the
+        // same image would be downloaded and flashed again on every boot.
+        clear_pending = true;
+        Output("DFU:CLR ERR, RETRY");
       }
     }
     nc_dfu_check_time = millis() + (scv.nc_dfu * 60 * 1000);
   }
 }
+
+#endif // ENABLE_NOTECARD

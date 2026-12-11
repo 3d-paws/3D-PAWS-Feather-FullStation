@@ -4,6 +4,8 @@
  * ======================================================================================================================
  */
 
+#include "include/features.h"
+#if ENABLE_WIFI
 #include "include/main.h"
 #include "include/nvcf.h"
 #include "include/output.h"
@@ -19,6 +21,7 @@
 WiFiSSLClient wifi_ssl;
 WiFiClient wifi;
 bool WiFi_valid = false;          // True if this is a Feather WiFi Board
+bool WiFi_info_valid = false;     // True if config file has a valid Info Server (is_*). Optional, set in WiFi_initialize()
 
 /*
  * ======================================================================================================================
@@ -39,6 +42,10 @@ bool WiFi_valid = false;          // True if this is a Feather WiFi Board
  * ======================================================================================================================
  */
 int WiFiStatus = WL_NO_SHIELD;
+
+bool     WiFi_connecting = false;  // True while WiFi_connect_wait() waits. BackGroundWork() must not reconnect then.
+bool     WiFi_tried      = false;  // A connect attempt has been made (WiFi_connect_wait() or BackGroundWork())
+uint32_t WiFi_last_try   = 0;      // millis() at the end of the last connect attempt
 
 WiFiUDP udp;
 unsigned int UDP_LocalPort = 2390;
@@ -82,23 +89,36 @@ unsigned long Wifi_GetTime() {
     
   Output ("WiFi GetTime()");
 
-  udp.begin(UDP_LocalPort);   // Start UDP
-  WiFi.hostByName(scv.ts_fqdn.c_str(), ntpServerIP);  // Do DNS Lookup to get NTP server's IP
+  if (!WiFi.hostByName(scv.ts_fqdn.c_str(), ntpServerIP)) {  // Do DNS Lookup to get NTP server's IP
+    Output ("WiFi NTP DNS ERR");
+    return 0;
+  }
+
+  if (!udp.begin(UDP_LocalPort)) {   // Start UDP
+    Output ("WiFi UDP ERR");
+    return 0;
+  }
 
   Output ("WiFi NTP Req");
   WiFi_SendNTP(ntpServerIP);
 
   unsigned long startMillis = millis();
   Output ("WiFi NTP Wait");
-  while (!udp.parsePacket()) {
+  while (udp.parsePacket() < NTP_PACKET_SIZE) {   // Ignore nothing-yet and short/stray packets
     if (millis() - startMillis >= NTP_TIMEOUT) {
+      udp.stop();
       return 0; // Timeout
     }
   }
 
   Output ("WiFi UDP Read");
   byte packetBuffer[NTP_PACKET_SIZE];
-  udp.read(packetBuffer, NTP_PACKET_SIZE);
+  int n = udp.read(packetBuffer, NTP_PACKET_SIZE);
+  udp.stop();                                      // Done with the socket
+  if (n < NTP_PACKET_SIZE) {
+    Output ("WiFi NTP Short");
+    return 0;
+  }
   
   unsigned long highWord = word(packetBuffer[40], packetBuffer[41]);
   unsigned long lowWord = word(packetBuffer[42], packetBuffer[43]);
@@ -170,10 +190,10 @@ void WiFi_NSLookup(char *host) {
   if (WiFi.status() == WL_CONNECTED) {
     int result = WiFi.hostByName(host, ip);
     if (result == 1) {
-      sprintf(msgbuf, "WiFi IP: %s->%d.%d.%d.%d", host, ip[0], ip[1], ip[2], ip[3]);
+      snprintf(msgbuf, sizeof(msgbuf), "WiFi IP: %s->%d.%d.%d.%d", host, ip[0], ip[1], ip[2], ip[3]);
     }
     else {
-      sprintf(msgbuf, "WiFi IP: %s->0.0.0.0"); 
+      snprintf(msgbuf, sizeof(msgbuf), "WiFi IP: %s->0.0.0.0", host);
     }
     Output(msgbuf);
   }
@@ -182,6 +202,9 @@ void WiFi_NSLookup(char *host) {
 /* 
  *=======================================================================================================================
  * WiFi_connect - return true if called WiFi.begin
+ *   wifi_wepkey set  -> WEP   (wifi_pw is ignored, WEP has no separate password)
+ *   wifi_pw set      -> WPA/2
+ *   neither set      -> Open
  *=======================================================================================================================
  */
 bool WiFi_connect() {
@@ -189,15 +212,21 @@ bool WiFi_connect() {
     sprintf (msgbuf, "WiFiCon SSID: [%s]", scv.wifi_ssid.c_str());
     Output(msgbuf);
 
-    if ((scv.wifi_pw == "") && (scv.wifi_wepkey == "")) {
-      // Connect to Open WiFi Network
-      strcpy (WiFiAuthType, "Open");
+    if (scv.wifi_wepkey != "") {
+      // Connect to WEP-secured network. WEP has no separate password, wifi_pw is ignored.
+      // WiFi101 needs begin(ssid, key_idx, key). key_idx 0 = the router's first key (Key 1).
+      // Key must be 10 (64-bit) or 26 (128-bit) hex characters or the WINC1500 rejects it.
+      strcpy (WiFiAuthType, "WEP");
       sprintf (msgbuf, "WiFi Type: %s", WiFiAuthType);
       Output(msgbuf);
-      WiFiStatus = WiFi.begin(scv.wifi_ssid.c_str());
+      if ((scv.wifi_wepkey.length() != 10) && (scv.wifi_wepkey.length() != 26)) {
+        Output ("WiFi WEP KEY LEN ERR");
+        return (false);
+      }
+      WiFiStatus = WiFi.begin(scv.wifi_ssid.c_str(), (uint8_t) 0, scv.wifi_wepkey.c_str());
       return (true);
     }
-    else if ((scv.wifi_pw != "") && (scv.wifi_wepkey == "")) {
+    else if (scv.wifi_pw != "") {
       // connect to WPA-encrypted Wifi network
       strcpy (WiFiAuthType, "WPA/2");
       sprintf (msgbuf, "WiFi Type: %s", WiFiAuthType);
@@ -205,21 +234,14 @@ bool WiFi_connect() {
       WiFiStatus = WiFi.begin(scv.wifi_ssid.c_str(), scv.wifi_pw.c_str());
       return (true);
     }
-    else if ((scv.wifi_pw != "") && (scv.wifi_wepkey != "")) {
-       // Connect to WEP-secured network using default key index (typically 0).
-      strcpy (WiFiAuthType, "WEP");
+    else {
+      // Connect to Open WiFi Network
+      strcpy (WiFiAuthType, "Open");
       sprintf (msgbuf, "WiFi Type: %s", WiFiAuthType);
       Output(msgbuf);
-      WiFiStatus = WiFi.begin(scv.wifi_ssid.c_str(), scv.wifi_wepkey.c_str());
+      WiFiStatus = WiFi.begin(scv.wifi_ssid.c_str());
       return (true);
     }
-    else {
-      // Error unknown Method
-      strcpy (WiFiAuthType, "UNDEF");
-      sprintf (msgbuf, "WiFi Type: %s", WiFiAuthType);
-      Output(msgbuf);
-      return(false);   
-    } 
   }
   else {
     // Error no SID defined
@@ -237,11 +259,13 @@ bool WiFi_connect() {
 void WiFi_connect_wait(int wait_seconds) {
   Output ("WiFiConnWait");
   if (WiFi_connect()) {
-    // Wait until connected or timeout
+    // Wait until connected or timeout. BackGroundWork() below must not start another WiFi.begin().
+    WiFi_connecting = true;
     unsigned long startTime = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - startTime < (wait_seconds*1000)) {
       BackGroundWork(); // Burns 1 Second
     }
+    WiFi_connecting = false;
 
     IPAddress ip = WiFi.localIP();
     char ipStr[16]; // Buffer to hold the IP address as a string
@@ -250,17 +274,43 @@ void WiFi_connect_wait(int wait_seconds) {
   
     long rssi = WiFi.RSSI();
     sprintf(msgbuf, "WiFi RSSI: %ld", rssi);
-    Output(msgbuf); 
+    Output(msgbuf);
   }
+  WiFi_tried    = true;             // Counts as an attempt for BackGroundWork()'s retry timer
+  WiFi_last_try = millis();
+}
+
+/*
+ *=======================================================================================================================
+ * WiFi_HTTP_Result() - Map the HTTP status line ("HTTP/1.1 201 Created") to the WiFi_Send() result
+ *   1     = accepted (any 2xx)
+ *   -code = server rejected this data (400, 413, 414, 422, 500). Resending will not help, skip it.
+ *           Exception: the live obs and INFO senders queue -500 to N2S (a 500 may be a server outage);
+ *           SD_N2S_Publish() still skips a line that gets a 500 again.
+ *   0     = not sent, try again later (no/unreadable reply, 401/403/404 config problems, 408, 429, 502-504 ...)
+ *=======================================================================================================================
+ */
+static int WiFi_HTTP_Result(const char *status_line) {
+  int code = 0;
+  if (sscanf(status_line, "HTTP/%*d.%*d %d", &code) != 1) {
+    return (0);   // No reply or unreadable status line
+  }
+  if ((code >= 200) && (code <= 299)) {
+    return (1);
+  }
+  if ((code == 400) || (code == 413) || (code == 414) || (code == 422) || (code == 500)) {
+    return (-code);
+  }
+  return (0);
 }
 
 /*
  * ======================================================================================================================
- * WiFi_Send_http() - returns 0, 1 (OK), -500
+ * WiFi_Send_http() - returns 0 (not sent, retry), 1 (OK), -code (rejected, see WiFi_HTTP_Result())
  * ======================================================================================================================
  */
  int WiFi_Send_http(char *msg, const char *webserver, int webserver_port, const char *webserver_path, int webserver_method, const char *webserver_xapikey) {
-  char response[64];
+  char response[64] = "";
   char buf[96];
   int r, exit_timer=0;
   int posted = 0;
@@ -285,18 +335,23 @@ void WiFi_connect_wait(int wait_seconds) {
         wifi.println(" HTTP/1.1");
         wifi.print("Host: ");
         wifi.println(webserver);
-        wifi.println(String("X-API-Key: ") + webserver_xapikey);
+        wifi.print("X-API-Key: ");
+        wifi.println(webserver_xapikey);
         wifi.println("Connection: close");
         wifi.println(); // blank line ends headers
       }
       else {
         // Construct HTTP POST request    
-        wifi.println(String("POST ") + webserver_path + " HTTP/1.1");
-        wifi.println(String("Host: ") + webserver);
+        wifi.print("POST ");
+        wifi.print(webserver_path);
+        wifi.println(" HTTP/1.1");
+        wifi.print("Host: ");
+        wifi.println(webserver);
         wifi.println("Content-Type: application/json");
         wifi.print("Content-Length: ");
         wifi.println(strlen(msg));
-        wifi.println(String("X-API-Key: ") + webserver_xapikey);
+        wifi.print("X-API-Key: ");
+        wifi.println(webserver_xapikey);
         wifi.println("Connection: close");
         wifi.println(); // blank line after headers
         wifi.print(msg);
@@ -327,24 +382,13 @@ void WiFi_connect_wait(int wait_seconds) {
             // No more data, exit loop
             read_negative_one=true;
             Serial_writeln("");
-            Output(F("READ -1"));
+            Output("READ -1");
             break;           
           }
           else {
             response[r] = (char)val;
             response[++r] = 0;  // Make string null terminated
-            if (strstr(response, "200 OK") != NULL) { // Does response includes a "200 OK" substring?
-              posted = true;
-              break;
-            }
-            if (strstr(response, "500 Internal") != NULL) { // Does response includes a This Error substring?
-              posted = -500;
-              break;
-            }
-            if ((response[r-1] == 0x0A) || (response[r-1] == 0x0D)) { // LF or CR
-              // if we got here then we never saw the 200 OK
-              Serial_writeln("");
-              Output(F("OBS:HTTP RESP EOL"));
+            if ((response[r-1] == 0x0A) || (response[r-1] == 0x0D)) { // LF or CR - end of status line
               break;
             }
           }
@@ -353,14 +397,16 @@ void WiFi_connect_wait(int wait_seconds) {
           // No data available yet, check timeout
           if (millis() - startTime > timeout) {
             Serial_writeln("");
-            Serial_writeln(F("OBS:HTTP RESP TIMEOUT"));
+            Serial_writeln("OBS:HTTP RESP TIMEOUT");
             break;
           }
           delay(10); // very short delay to prevent tight loop         
         }
       }
 
-      sprintf (buf, "WiFi RESP:%s", response);
+      posted = WiFi_HTTP_Result(response);
+
+      snprintf (buf, sizeof(buf), "WiFi RESP:%s", response);   // WiFi_Send_http()
       Output(buf);
 
       // Print response as hex
@@ -382,7 +428,7 @@ void WiFi_connect_wait(int wait_seconds) {
             if (val == -1) {
               // No more data, exit loop
               Serial_writeln("");
-              Output(F("READ -1"));
+              Output("READ -1");
               break;           
             }
             else {
@@ -401,7 +447,7 @@ void WiFi_connect_wait(int wait_seconds) {
             // No data available yet, check timeout
             if (millis() - startTime > timeout) {
               Serial_writeln("");
-              Output(F("OBS:HTTP RESP TIMEOUT REST"));
+              Output("OBS:HTTP RESP TIMEOUT REST");
               break;
             }
             delay(10); // very short delay to prevent tight loop
@@ -422,11 +468,11 @@ void WiFi_connect_wait(int wait_seconds) {
 
 /*
  * ======================================================================================================================
- * WiFi_Send_https() - returns 0, 1 (OK), -500
+ * WiFi_Send_https() - returns 0 (not sent, retry), 1 (OK), -code (rejected, see WiFi_HTTP_Result())
  * ======================================================================================================================
  */
 int WiFi_Send_https(char *msg, const char *webserver, int webserver_port, const char *webserver_path, int webserver_method, const char *webserver_xapikey) {
-  char response[64];
+  char response[64]="";
   char buf[96];
   int r, exit_timer=0;
   int posted = 0;
@@ -455,18 +501,23 @@ int WiFi_Send_https(char *msg, const char *webserver, int webserver_port, const 
         wifi_ssl.println(" HTTP/1.1");
         wifi_ssl.print("Host: ");
         wifi_ssl.println(webserver);
-        wifi_ssl.println(String("X-API-Key: ") + webserver_xapikey);
+        wifi_ssl.print("X-API-Key: ");
+        wifi_ssl.println(webserver_xapikey);
         wifi_ssl.println("Connection: close");
         wifi_ssl.println(); // blank line ends headers
       }
       else {
         // Construct HTTPS POST request    
-        wifi_ssl.println(String("POST ") + webserver_path + " HTTP/1.1");
-        wifi_ssl.println(String("Host: ") + webserver);
+        wifi_ssl.print("POST ");
+        wifi_ssl.print(webserver_path);
+        wifi_ssl.println(" HTTP/1.1");
+        wifi_ssl.print("Host: ");
+        wifi_ssl.println(webserver);
         wifi_ssl.println("Content-Type: application/json");
         wifi_ssl.print("Content-Length: ");
         wifi_ssl.println(strlen(msg));
-        wifi_ssl.println(String("X-API-Key: ") + webserver_xapikey);
+        wifi_ssl.print("X-API-Key: ");
+        wifi_ssl.println(webserver_xapikey);
         wifi_ssl.println("Connection: close");
         wifi_ssl.println(); // blank line after headers
         wifi_ssl.print(msg);
@@ -497,24 +548,13 @@ int WiFi_Send_https(char *msg, const char *webserver, int webserver_port, const 
             // No more data, exit loop
             read_negative_one=true;
             Serial_writeln("");
-            Output(F("READ -1"));
+            Output("READ -1");
             break;           
           }
           else {
             response[r] = (char)val;
             response[++r] = 0;  // Make string null terminated
-            if (strstr(response, "200 OK") != NULL) { // Does response includes a "200 OK" substring?
-              posted = true;
-              break;
-            }
-            if (strstr(response, "500 Internal") != NULL) { // Does response includes a This Error substring?
-              posted = -500;
-              break;
-            }
-            if ((response[r-1] == 0x0A) || (response[r-1] == 0x0D)) { // LF or CR
-              // if we got here then we never saw the 200 OK
-              Serial_writeln("");
-              Output(F("OBS:HTTPS RESP EOL"));
+            if ((response[r-1] == 0x0A) || (response[r-1] == 0x0D)) { // LF or CR - end of status line
               break;
             }
           }
@@ -523,14 +563,16 @@ int WiFi_Send_https(char *msg, const char *webserver, int webserver_port, const 
           // No data available yet, check timeout
           if (millis() - startTime > timeout) {
             Serial_writeln("");
-            Serial_writeln(F("OBS:HTTP RESP TIMEOUT"));
+            Serial_writeln("OBS:HTTPS RESP TIMEOUT");
             break;
           }
           delay(10); // very short delay to prevent tight loop         
         }
       }
 
-      sprintf (buf, "WiFi:%s", response);
+      posted = WiFi_HTTP_Result(response);
+
+      snprintf (buf, sizeof(buf), "WiFi:%s", response);        // WiFi_Send_https()
       Output(buf);
 
       // Print response as hex
@@ -552,7 +594,7 @@ int WiFi_Send_https(char *msg, const char *webserver, int webserver_port, const 
             if (val == -1) {
               // No more data, exit loop
               Serial_writeln("");
-              Output(F("READ -1"));
+              Output("READ -1");
               break;           
             }
             else {
@@ -571,7 +613,7 @@ int WiFi_Send_https(char *msg, const char *webserver, int webserver_port, const 
             // No data available yet, check timeout
             if (millis() - startTime > timeout) {
               Serial_writeln("");
-              Output(F("OBS:HTTPS RESP TIMEOUT REST"));
+              Output("OBS:HTTPS RESP TIMEOUT REST");
               break;
             }
             delay(10); // very short delay to prevent tight loop
@@ -601,11 +643,13 @@ int WiFi_Send(char *msg, const char *webserver, int webserver_port, const char *
   }
 
   if (WiFi.status() == WL_CONNECTED) {
-    if (webserver_port == 80) {
-      return (WiFi_Send_http(msg, webserver, webserver_port, webserver_path, webserver_method, webserver_xapikey));
+    // 443 = HTTPS (WiFiSSLClient, site certificate must be loaded on the WINC1500).
+    // Any other port (80, 8080, ...) = plain HTTP.
+    if (webserver_port == 443) {
+      return (WiFi_Send_https(msg, webserver, webserver_port, webserver_path, webserver_method, webserver_xapikey));
     }
     else {
-      return (WiFi_Send_https(msg, webserver, webserver_port, webserver_path, webserver_method, webserver_xapikey));
+      return (WiFi_Send_http(msg, webserver, webserver_port, webserver_path, webserver_method, webserver_xapikey));
     }
   }
   else {
@@ -651,6 +695,7 @@ bool WiFi_Feather_Valid() {
   }
   else {
     WiFi_valid = true;
+    WiFi.setTimeout(WIFI_BEGIN_TIMEOUT_MS);   // Limit how long WiFi.begin() can block
   }
   return (WiFi_valid);
 }
@@ -669,6 +714,17 @@ void WiFi_initialize() {
   //sprintf (msgbuf, "WiFi FW:[%s]", fv);
   //Output(msgbuf);
 
+  // Info Server is optional. If not set, INFO_Do() skips the INFO send over WiFi.
+  if ((scv.is_fqdn.length() > 0) && (scv.is_urlpath.length() > 0) &&
+      (scv.is_apikey.length() > 0) && (scv.is_port > 0)) {
+    WiFi_info_valid = true;
+    Output ("WiFi:INFO SVR OK");
+  }
+  else {
+    WiFi_info_valid = false;
+    Output ("WiFi:INFO SVR NOT SET");
+  }
+
   // Validate Config File Variables for WiFi and Web Server
   if ( (scv.wifi_ssid == "") ||
        // scv.wifi_pw & scv.wifi_wepkey can be ""
@@ -676,25 +732,23 @@ void WiFi_initialize() {
        (scv.ls_fqdn == "") ||
        (scv.ls_port <= 0) ||
        (scv.ls_urlpath == "") ||
-       (scv.ls_apikey = "") ||
+       (scv.ls_apikey == "") ||
        (scv.ls_instr_id < 0) ||
-       // Info Server
-       (scv.is_fqdn == "") ||
-       (scv.is_port <= 0) ||
-       (scv.is_urlpath == "") ||
-       (scv.is_apikey == "") ||
        // Time Server
        (scv.ts_fqdn == "")) {
-        
-     Output("HALT:INVALID WIFI CFG");
 
-     // Halting - Let WatchDog reboot us in 5 minutes
-     while (true) {
-       Blink (1,500);
-     }
+    // Do not halt. A halt here reboots every 5 minutes (watchdog) forever and nothing is logged.
+    // Fall back to logger mode: with WiFi_valid false, OBS, INFO and N2S fall through to the
+    // logger paths and observations are still saved to the SD card.
+    Output("WiFi:INVALID CFG - LOGGER MODE");
+    WiFi_valid = false;
+    WiFi_info_valid = false;
+    WiFi.end();           // Power down the WINC1500
+    return;
   }
-  
+
   WiFi_connect_wait(30);
 
   WiFi_UpdateTime();
 }
+#endif // ENABLE_WIFI

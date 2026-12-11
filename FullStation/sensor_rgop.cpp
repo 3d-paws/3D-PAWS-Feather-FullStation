@@ -32,9 +32,9 @@ volatile bool TurnLedOff = false;                 // Set true in rain gauge inte
  * ======================================================================================================================
  */
 volatile unsigned int raingauge1_interrupt_count=0;
-uint64_t raingauge1_interrupt_stime; // Send Time
-volatile uint64_t raingauge1_interrupt_ltime; // Last Time
-uint64_t raingauge1_interrupt_toi;   // Time of Interrupt
+unsigned long raingauge1_interrupt_stime; // Send Time
+volatile unsigned long raingauge1_interrupt_ltime; // Last Time
+unsigned long raingauge1_interrupt_toi;   // Time of Interrupt
 
 /*
  * ======================================================================================================================
@@ -42,9 +42,9 @@ uint64_t raingauge1_interrupt_toi;   // Time of Interrupt
  * ======================================================================================================================
  */
 volatile unsigned int raingauge2_interrupt_count=0;
-uint64_t raingauge2_interrupt_stime; // Send Time
-volatile uint64_t raingauge2_interrupt_ltime; // Last Time
-uint64_t raingauge2_interrupt_toi;   // Time of Interrupt
+unsigned long raingauge2_interrupt_stime; // Send Time
+volatile unsigned long raingauge2_interrupt_ltime; // Last Time
+unsigned long raingauge2_interrupt_toi;   // Time of Interrupt
 
 /*
  * =======================================================================================================================
@@ -63,7 +63,7 @@ uint64_t raingauge2_interrupt_toi;   // Time of Interrupt
  * A Median value based on 60 samples 250ms apart is obtain. Then subtracted from ds_baseline for the observation.
  */
 unsigned int dg_bucket = 0;
-unsigned int dg_resolution_adjust = 2.5;                 // Default (2.5) is 10m sensor, (5 = 5m sensor) Distance guage
+float dg_resolution_adjust = 2.5;                 // Default (2.5) is 10m sensor, (1.25 = 5m sensor) Distance gauge
 unsigned int dg_buckets[DG_BUCKETS];
 
 /*
@@ -103,11 +103,10 @@ float raingauge1_sample() {
   count = raingauge1_interrupt_count;
   raingauge1_interrupt_count = 0;
   raingauge1_interrupt_stime = time_ms;
-  raingauge1_interrupt_ltime = 0;
   interrupts();
 
   rg1 = count * 0.2f;
-  rg1 = (isnan(rg1) || (rg1 < QC_MIN_RG) || (rg1 > (((float)rg1ds / 60.0f) * QC_MAX_RG))) ? QC_ERR_RG : rg1;
+  rg1 = qc_rain(rg1, rg1ds);
 
   return rg1;
 }
@@ -143,11 +142,10 @@ float raingauge2_sample() {
   count = raingauge2_interrupt_count;
   raingauge2_interrupt_count = 0;
   raingauge2_interrupt_stime = time_ms;
-  raingauge2_interrupt_ltime = 0;
   interrupts();
 
   rg2 = count * 0.2f;
-  rg2 = (isnan(rg2) || (rg2 < QC_MIN_RG) || (rg2 > (((float)rg2ds / 60.0f) * QC_MAX_RG))) ? QC_ERR_RG : rg2;
+  rg2 = qc_rain(rg2, rg2ds);
 
   return rg2;
 }
@@ -178,7 +176,7 @@ float Pin_ReadAvg(int pin) {
     totalValue += analogRead(pin);
     delay(10);  // Short delay between readings
   }
-  return(totalValue / numReadings);
+  return ((float) totalValue / numReadings);
 }
 
 /* 
@@ -245,13 +243,23 @@ void DS_TakeReading() {
 
 /* 
  *=======================================================================================================================
- * DS_Median()
+ * DS_Median() - Median of the last DG_BUCKETS distance readings.
+ *               Sorts a copy so dg_buckets[] keeps its time order for DS_TakeReading().
  *=======================================================================================================================
  */
 float DS_Median() {
-  mysort(dg_buckets, DG_BUCKETS);
-  int i = (DG_BUCKETS+1) / 2 - 1; // -1 as array indexing in C starts from 0
-  return (dg_buckets[i]); 
+  unsigned int sorted[DG_BUCKETS];    // 60 x 4 bytes = 240 bytes of stack, only while this runs
+
+  memcpy(sorted, dg_buckets, sizeof(sorted));
+  mysort(sorted, DG_BUCKETS);
+
+#if (DG_BUCKETS % 2)
+  // Odd count - middle value
+  return ((float) sorted[DG_BUCKETS / 2]);
+#else
+  // Even count - average the two middle values
+  return ((sorted[DG_BUCKETS / 2 - 1] + sorted[DG_BUCKETS / 2]) / 2.0f);
+#endif
 }
 
 /* 
@@ -262,15 +270,10 @@ float DS_Median() {
 void OPT_AQS_Initialize() {
   if (scv.aqs) {
     Output ("OBSAQS:INIT");
-    // Ware are a Air Quality Station so Clear Rain Totals from EEPROM
-    uint32_t current_time = rtc_unixtime();
-    EEPROM_ClearRainTotals(current_time);
+    // Rain totals are cleared for an Air Quality Station by EEPROM_Validate_Check(), once the EEPROM is validated
 
     pinMode (OP2_PIN, OUTPUT);
     digitalWrite(OP2_PIN, HIGH); // Turn on Air Quality Sensor
-
-    AQS_Correction = (AQSWarmUpTime + 10) * 1000;  // In ms. Correction to be subtracted from mainloop poll interval 
-                                                     // to account for the AQS warmup time and 10s for sampling
   }
 }
 
@@ -303,17 +306,19 @@ void raingauge_obs_do(int &sidx) {
       strcpy (obs.sensor[sidx].id, "rg1");
       obs.sensor[sidx].type = F_OBS;
       obs.sensor[sidx].f_obs = rg1;
-      obs.sensor[sidx++].inuse = true;
+      OBS_Next(sidx);
   
       strcpy (obs.sensor[sidx].id, "rgt1");
       obs.sensor[sidx].type = F_OBS;
-      obs.sensor[sidx].f_obs = eeprom.rgt1;
-      obs.sensor[sidx++].inuse = true;
+      // No valid EEPROM (none found, read error, or clock not yet valid): the in-memory totals are
+      // just zeros, not data. Report the rain error value instead of a misleading 0.0.
+      obs.sensor[sidx].f_obs = (eeprom_valid) ? eeprom.rgt1 : QC_ERR_RG;
+      OBS_Next(sidx);
 
       strcpy (obs.sensor[sidx].id, "rgp1");
       obs.sensor[sidx].type = F_OBS;
-      obs.sensor[sidx].f_obs = eeprom.rgp1;
-      obs.sensor[sidx++].inuse = true;
+      obs.sensor[sidx].f_obs = (eeprom_valid) ? eeprom.rgp1 : QC_ERR_RG;
+      OBS_Next(sidx);
     }
 
     // Rain Gauge 2 - Each tip is 0.2mm of rain
@@ -321,17 +326,17 @@ void raingauge_obs_do(int &sidx) {
       strcpy (obs.sensor[sidx].id, "rg2");
       obs.sensor[sidx].type = F_OBS;
       obs.sensor[sidx].f_obs = rg2;
-      obs.sensor[sidx++].inuse = true;
+      OBS_Next(sidx);
   
       strcpy (obs.sensor[sidx].id, "rgt2");
       obs.sensor[sidx].type = F_OBS;
-      obs.sensor[sidx].f_obs = eeprom.rgt2;
-      obs.sensor[sidx++].inuse = true;
+      obs.sensor[sidx].f_obs = (eeprom_valid) ? eeprom.rgt2 : QC_ERR_RG;   // See rgt1 above
+      OBS_Next(sidx);
 
       strcpy (obs.sensor[sidx].id, "rgp2");
       obs.sensor[sidx].type = F_OBS;
-      obs.sensor[sidx].f_obs = eeprom.rgp2;
-      obs.sensor[sidx++].inuse = true;
+      obs.sensor[sidx].f_obs = (eeprom_valid) ? eeprom.rgp2 : QC_ERR_RG;
+      OBS_Next(sidx);
     }
   }
 }
@@ -347,7 +352,7 @@ void op_obs_do(int &sidx) {
     strcpy (obs.sensor[sidx].id, "op1r");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = Pin_ReadAvg(OP1_PIN);
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
   }
 
   if ((nv_op1_state() == OP1_STATE_DIST_5M) || (nv_op1_state() == OP1_STATE_DIST_10M)) {
@@ -361,12 +366,12 @@ void op_obs_do(int &sidx) {
     strcpy (obs.sensor[sidx].id, "ds");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = ds_median;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
 
     strcpy (obs.sensor[sidx].id, "dsr");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = ds_median_raw;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
   }
 
   if (nv_op2_state() == OP2_STATE_RAW) {
@@ -374,7 +379,7 @@ void op_obs_do(int &sidx) {
     strcpy (obs.sensor[sidx].id, "op2r");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = Pin_ReadAvg(OP2_PIN);
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
   }
 
   if (nv_op2_state() == OP2_STATE_VOLTAIC) {
@@ -383,11 +388,11 @@ void op_obs_do(int &sidx) {
     strcpy (obs.sensor[sidx].id, "vbv");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = vbv;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
 
     strcpy (obs.sensor[sidx].id, "vpc");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = VoltaicPercent(vbv);
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
   }
 }

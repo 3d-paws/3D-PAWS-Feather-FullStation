@@ -17,8 +17,10 @@
  *        The one second wind speed sample are produced from the interrupt count and ms duration.
  *        Wind Observations a 
  *        Reported Observations
- *          Wind Speed = Average of the 60 samples.
- *          Wind Direction = Average of the 60 vectors from Direction and Speed.
+ *          Wind Speed = Time weighted average of the 60 samples (total distance / total time).
+ *          Wind Direction = Average of the 60 vectors from Direction and Speed, weighted by sample time.
+ *          Samples are normally 1s. When the main loop is blocked (sending an observation, network waits)
+ *          the next sample covers the whole gap, so each sample is weighted by its length in ms.
  *          Wind Gust = Highest 3 consecutive samples from the 60 samples. The 3 samples are then averaged.
  *          Wind Gust Direction = Average of the 3 Vectors from the Wind Gust samples.
  * 
@@ -38,6 +40,7 @@
 typedef struct {
   int direction;
   float speed;
+  uint32_t ms;          // Length of this sample in ms. Normally ~1000, longer when the main loop was blocked
 } WIND_BUCKETS_STR;
 
 typedef struct {
@@ -49,14 +52,13 @@ typedef struct {
 
 extern bool AS5600_exists;
 extern int AS5600_ADR;
-extern bool ws_refresh;
 extern volatile unsigned int anemometer_interrupt_count;
-extern uint64_t anemometer_interrupt_stime;
+extern unsigned long anemometer_interrupt_stime;
 
 // Function prototype
 void anemometer_interrupt_handler();
 
-float Wind_SampleSpeed();
+float Wind_SampleSpeed(unsigned long &delta_ms);
 int Wind_SampleDirection();
 int Wind_DirectionVector();
 float Wind_SpeedAverage();

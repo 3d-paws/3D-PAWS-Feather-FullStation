@@ -39,15 +39,18 @@ bool BH1750_exists = false;
 void bh1750_obs_do(int &sidx) {
   if (BH1750_exists) {
     // Light level in lux (0.0 ~ 54612,5 [117758,203]) Bracket is global max
-  	// -1 : no valid return value
-  	// -2 : sensor not configured 
+    // readLightLevel() error codes (BH1750 library):
+    //   -1 : no valid return value (I2C read failed)
+    //   -2 : sensor not configured
+    // With qc=0 these are reported as is, so bhlx -1 or -2 means the sensor failed, not dark.
+    // With qc on, QC_MIN_BHLX (0.0) turns them into QC_ERR_BHLX (-999.9).
     float lux=bh1750_lux.readLightLevel();
-    lux = (isnan(lux) || (lux < QC_MIN_BHLX)  || (lux > QC_MAX_BHLX))  ? QC_ERR_BHLX  : lux;
+    lux = qc_light(lux);
 
     strcpy (obs.sensor[sidx].id, "bhlx");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) lux;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
   }
 }
 

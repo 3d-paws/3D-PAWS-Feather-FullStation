@@ -3,6 +3,12 @@
  *  lorawan.h - LoRaWAN Definations
  * ======================================================================================================================
  */
+#include "features.h"
+
+#if ENABLE_LORAWAN
+
+#define LORA_DIO1 1   // D1 (TX/PA10) wired to the RFM95 DIO1 pad
+
 #include <lmic.h>    // MCCI_LoRaWAN_LMIC_library
 #include <hal/hal.h> // Hardware Abstraction Layer - defines LMIC_UNUSED_PIN ...
 
@@ -84,7 +90,7 @@ LoRaWAN's Adaptive Data Rate algorithm actively maintains your device at fast da
  * without blocking user code.
 
  * In MCCI_LoRaWAN_LMIC_library/src/hal/hal.cpp
- * Finction lmic_hal_enableIRQs () has
+ * Function lmic_hal_enableIRQs () has
  *
  * #if !defined(LMIC_USE_INTERRUPTS)
         // Instead of using proper interrupts (which are a bit tricky
@@ -102,27 +108,6 @@ LoRaWAN's Adaptive Data Rate algorithm actively maintains your device at fast da
  * 
  * While in SD routines that use SPI bus avoid calling os_runloop() or Background() functions.
  * This might also use the SPI bus.
- * 
- * Below is not being used. I think this is an old flawed direction - rjb
- * 
- * The noInterrupts() and interrupts() calls in hal.cpp are part of the LMIC library's interrupt disable/enable functions 
- * (hal_disableIRQs() and hal_enableIRQs()). These protect brief, critical sections during LoRa radio operations like TX/RX, 
- * typically lasting microseconds on the SAMD21 (Feather M0's MCU).​ Wind speed and rain gauge interrupts are low-frequency 
- * mechanical events (e.g., <100 Hz for gusts, <1 Hz for rain tips). If one occurs during the rare disable window, 
- * the NVIC queues it automatically, ensuring execution once interrupts re-enable.
- * 
- * Modified Library - SEE https://github.com/mcci-catena/arduino-lmic?tab=readme-ov-file
- * LoRa radio is being polled, no need to mask interrupts. That would cause the loss of rain and wind speed interrupts. 
- * Comment out interupts in the code file MCCI_LoRaWAN_LMIC_library/src/hal/hal.cpp
- * 
- * void hal_disableIRQs () {
- *    //noInterrupts();    "./src/hal/hal.cpp" line 340  COMMENT OUT
- *   irqlevel++;
- * }
- *
- * void hal_enableIRQs () {
- *   if(--irqlevel == 0) {
- *   //   interrupts();    "./src/hal/hal.cpp" line 346  COMMENT OUT
  * ======================================================================================================================
  */
 
@@ -155,6 +140,11 @@ if (LMIC.opmode & OP_TXRXPEND) { // Don't send }
                        // prior to accessing the SD card.
 #define LORA_TRANSMIT_GAP 30 // Used to force a 30 second gap between LoRaWAN transmissions
 #define LORA_PAYLOAD 222 // What we can safely send with in a LoRaWAN SF7–8 (DR4–5) packet
+#if defined(CFG_eu868)
+#define LORA_PAYLOAD_SF8 222  // EU868 DR4
+#else
+#define LORA_PAYLOAD_SF8 125  // US915 DR2, AS923/AU915 DR4 with 400ms dwell time
+#endif
 
 // Extern variables
 extern bool LW_valid;
@@ -166,5 +156,10 @@ bool LW_WaitOnTXRXPEND(int wait_seconds);
 bool LW_Send(char *obs);
 bool LW_isJoined();
 bool LW_NeedToJoin();
+void LW_Join_Check();
+void LW_SetDataRate();
+int  LW_PayloadMax();
 bool LW_testRadio();
 void LW_initialize();
+
+ #endif // ENABLE_LORAWAN

@@ -50,6 +50,29 @@ typedef struct {
     unsigned long checksum;
 } EEPROM_NVM;  // Above is 28 bytes.
 
+/*
+ * ======================================================================================================================
+ *  EEPROM_LWFC - LoRaWAN ABP uplink frame counter, 16 bytes.
+ *  Stored in EEPROM block 1, starting at address 0x0020 (block 0 is EEPROM_NVM, EPFS starts at 0x0200).
+ *
+ *  Field       Type       Address Range      Size       Description
+ *  ----------  ---------  -----------------  ---------  ------------------------------------------------
+ *  magic       uint32_t   0x0020-0x0023      4 bytes    EEPROM_LWFC_MAGIC, record has been written
+ *  devaddr     uint32_t   0x0024-0x0027      4 bytes    ABP device address the counter belongs to
+ *  seqnoUp     uint32_t   0x0028-0x002B      4 bytes    Uplink frame counter
+ *  checksum    uint32_t   0x002C-0x002F      4 bytes    magic + devaddr + seqnoUp
+ * ======================================================================================================================
+ */
+#define EEPROM_LWFC_ADDR   0x0020
+#define EEPROM_LWFC_MAGIC  0x4C574643   // "LWFC"
+
+typedef struct {
+    uint32_t magic;
+    uint32_t devaddr;
+    uint32_t seqnoUp;
+    uint32_t checksum;
+} EEPROM_LWFC;  // 16 bytes
+
 // Extern variables
 extern EEPROM_NVM eeprom;
 extern bool eeprom_valid;
@@ -59,10 +82,14 @@ extern bool eeprom_exists;
 unsigned long EEPROM_ChecksumCompute();
 void EEPROM_ChecksumUpdate();
 void EEPROM_ClearRainTotals(uint32_t current_time);
+void EEPROM_Reset(uint32_t current_time);
 bool EEPROM_TimeToRollOver();
 void EEPROM_Validate();
+void EEPROM_Validate_Check();
 void EEPROM_UpdateRainTotals(float rgt1, float rgt2);
 void EEPROM_SaveUnreportedRain();
 void EEPROM_Update();
 void EEPROM_Dump();
+bool EEPROM_LW_FcntRead(uint32_t devaddr, uint32_t *seqno);
+void EEPROM_LW_FcntSave(uint32_t devaddr, uint32_t seqno);
 void EEPROM_initialize();

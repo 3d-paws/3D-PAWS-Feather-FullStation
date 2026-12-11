@@ -4,12 +4,16 @@
  * ======================================================================================================================
  */
 #include "include/support.h"
+#include "include/features.h"
 #include "include/output.h"
 #include "include/sdcard.h"
 #include "include/wifi.h"
 #include "include/notecard.h"
 #include "include/lorawan.h"
+#include "include/nvcf.h"
+#include "include/time.h"
 #include "include/main.h"
+#include "include/obs.h"
 #include "include/feather.h"
 
 char DeviceID[17];              // A generated ID based on board's 128-bit serial number converted down to 64bits
@@ -56,16 +60,52 @@ void DeviceReset() {
   // !!! May never get here when a relay board / watchdog is connected.
 
   // Resets the device, just like hitting the reset button or powering down and back up.
-  SystemReset(); 
+  SystemReset();
+}
+
+/*
+ * ======================================================================================================================
+ * DailyReboot_Check() - Called every loop() pass. If daily_reboot (hours) is set and that much time has
+ *   passed since boot, take a final observation (if the clock is valid) and do a cold boot (DeviceReset()).
+ *   The observation is forced so the rain counted since the last observation is reported, not lost.
+ * ======================================================================================================================
+ */
+void DailyReboot_Check() {
+  if ((scv.daily_reboot > 0) && ((uint32_t)(millis() - DailyRebootStart) >= ((uint32_t)scv.daily_reboot * 3600000UL))) {
+    Output ("Daily Reboot/OBS");
+
+    if (RTC_valid) {
+      OBS_Check(true);   // Forced observation, same clock check as the scheduled one
+    }
+
+    Output("Rebooting");
+    delay(1000);
+
+    DeviceReset();
+
+    // We should never get here, but just incase
+    Output("I'm Alive! Why?");
+    DailyRebootStart = millis();
+  }
 }
 
 /*
  *=======================================================================================================================
  * vbat_get() -- return battery voltage
+ * 
+ * The battery voltage and eInk CS are sharing the same pin. 
+ * Reading the pin with analogRead() switches the pin to its analog function. 
+ * That releases CS and lets the pin float to the  divider's midpoint, which is about half the battery voltage. 
+ * That voltage isn't a clean logic level, and the eInk display may read it as either CS state
  *=======================================================================================================================
  */
 float vbat_get() {
   float v = analogRead(VBATPIN);
+#if defined(ADAFRUIT_FEATHER_M0) && ENABLE_EPD
+  // M0 only: VBATPIN A7 is also D9, the eInk CS. On the M4, VBATPIN is A6 and not shared.
+  pinMode(VBATPIN, OUTPUT);     // restore D9 as digital output
+  digitalWrite(VBATPIN, HIGH);  // eInk CS idle (deselected)
+#endif
   v *= 2.0f;    // we divided by 2, so multiply back
   v *= 3.3f;  // Multiply by 3.3V, our reference voltage
   v /= 4096.0f; // convert to voltage
@@ -73,55 +113,65 @@ float vbat_get() {
 }
 
 /*
+ *=======================================================================================================================
+ * FreeRam() -- return free memory
+ *=======================================================================================================================
+ */
+// sbrk() is defined in the toolchain's C library.
+// extern "C" stops the C++ compiler from mangling the name, so the linker can find it.
+// sbrk(n) moves the end of the heap by n bytes and returns the old end.
+extern "C" char *sbrk(int i);
+
+int FreeRam() {
+  // A local variable lives on the stack, so its address
+  // is roughly the current top of the stack.
+  char stack_dummy = 0;
+
+  // sbrk(0) moves the heap end by zero bytes (no change)
+  // and returns the current end of the heap.
+  // Stack address minus heap end = free bytes between them.
+  return &stack_dummy - sbrk(0);
+}
+
+/*
  * ======================================================================================================================
- * GetDeviceID() - 
- * 
- * This function reads the 128-bit (16-byte) unique serial number from the 
- * SAMD21 microcontroller's flash memory, compresses it to 12 bytes, and 
- * converts it to a 24-character hexadecimal string.
- * 
+ * GetDeviceID() - Build a 16 hex character DeviceID from the chip's 128-bit serial number
+ *
  * The compression is done by XORing the first 8 bytes with the last 8 bytes 
  * of the original 16-byte identifier, ensuring all 128 bits contribute to 
  * the final result.
- * 
- * SAM D21/DA1 Family Datas Sheet
- * 10.3.3 Serial Number
- * Each device has a unique 128-bit serial number which is a concatenation of four 32-bit words contained at the
- * following addresses:
- * Word 0: 0x0080A00C
- * Word 1: 0x0080A040
- * Word 2: 0x0080A044
- * Word 3: 0x0080A048
+ *
+ * The 4 serial number words are NOT contiguous:
+ *   SAM D21 Data Sheet 10.3.3 (M0): 0x0080A00C, 0x0080A040, 0x0080A044, 0x0080A048
+ *   SAM D5x Data Sheet 9.6    (M4): 0x008061FC, 0x00806010, 0x00806014, 0x00806018
  * The uniqueness of the serial number is guaranteed only when using all 128 bits.
- * 
- * For M4 Word 0: starts at 0x008061FC.
  * ======================================================================================================================
  */
 void GetDeviceID() {
-  // Pointer to the unique 128-bit serial number in flash
-  uint32_t *uniqueID = (uint32_t *)SAMDSNADDR;
-  
-  // Temporary buffer to store 16 bytes (128 bits)
+#ifdef ARDUINO_FEATHER_M4
+  static const uint32_t sn_addr[4] = { 0x008061FC, 0x00806010, 0x00806014, 0x00806018 };
+#else
+  static const uint32_t sn_addr[4] = { 0x0080A00C, 0x0080A040, 0x0080A044, 0x0080A048 };
+#endif
+
+  // Read the 4 words into 16 bytes, most significant byte first
   uint8_t fullId[16];
-  
-  // Extract all 16 bytes from the 128-bit serial number
   for (int i = 0; i < 4; i++) {
-    uint32_t val = uniqueID[i];
-    fullId[i*4] = (val >> 24) & 0xFF;
+    uint32_t val = *(volatile uint32_t *) sn_addr[i];
+    fullId[i*4]     = (val >> 24) & 0xFF;
     fullId[i*4 + 1] = (val >> 16) & 0xFF;
-    fullId[i*4 + 2] = (val >> 8) & 0xFF;
-    fullId[i*4 + 3] = val & 0xFF;
+    fullId[i*4 + 2] = (val >> 8)  & 0xFF;
+    fullId[i*4 + 3] =  val        & 0xFF;
   }
 
-  // Compress 16 bytes to 8 bytes using XOR
+  // Compress 16 bytes to 8 bytes using XOR (word 0 ^ word 2, word 1 ^ word 3)
   uint8_t compressedId[8];
   for (int i = 0; i < 8; i++) {
     compressedId[i] = fullId[i] ^ fullId[i + 8];
   }
 
-  memset (DeviceID, 0, 17);
   for (int i = 0; i < 8; i++) {
-    sprintf (DeviceID+strlen(DeviceID), "%02X", compressedId[i]);
+    sprintf (DeviceID + (i * 2), "%02X", compressedId[i]);
   }
   DeviceID[16] = '\0'; // Ensure null-termination
 }
@@ -132,11 +182,15 @@ void GetDeviceID() {
  * ======================================================================================================================
  */
 void boardcfg_initialize() {
-  // Place Check here for NoteCard
+
+#if ENABLE_NOTECARD
+  // Check for NoteCard before every thing else, since this can plug in to everything else.
   notecard_initialize(); // Sets "notecard_exists"  and initializes if found
+#endif // ENABLE_NOTECARD
 
   if (SD_ChipSelect==SD_ADALOGGER_CS) { // 
     // Adafruit Feather M0 Adalogger  - Microcontroller with SD on board
+#if ENABLE_NOTECARD
     if (notecard_exists) {
       board_config = bc_m0_lg_nc;
       Output("BOARD:M0 Logger w/NC");
@@ -145,12 +199,16 @@ void boardcfg_initialize() {
       board_config = bc_m0_lg;
       Output("BOARD:M0 Logger");
     }
+#else
+    board_config = bc_m0_lg;
+    Output("BOARD:M0 Logger");
+#endif // ENABLE_NOTECARD
   }
   else { 
     // Using Addon Board Adalogger FeatherWing with RTC + SD
-
 #ifdef ARDUINO_FEATHER_M4
     //   Adafruit Feather M4 Express
+#if ENABLE_NOTECARD
     if (notecard_exists) {
       board_config = bc_m4_nc;
       Output("BOARD:M4 w/NC");
@@ -160,29 +218,47 @@ void boardcfg_initialize() {
       Output("BOARD:M4");
     }
 #else
+    board_config = bc_m4;
+    Output("BOARD:M4");
+#endif // ENABLE_NOTECARD
+#else
     // See what network solution we have it is going to be WiFi or LoRa
+#if ENABLE_WIFI
     WiFi.setPins(8,7,4,2);
     if (WiFi_Feather_Valid()) {
       //   Adafruit Feather M0 WiFi Board
+#if ENABLE_NOTECARD
       if (notecard_exists) {
         board_config = bc_m0_wf_nc;
         Output("BOARD:M0 WiFi w/NC");
+        WiFi.end();   // Notecard is the network, power down the WINC1500
       }
       else {
         board_config = bc_m0_wf;
-        Output(F("BOARD:M0 WiFi"));
+        Output("BOARD:M0 WiFi");
         WiFi_initialize();
         (WiFi_valid) ? Output("WiFi Valid") : Output("WiFi NotValid");
       }
+#else
+      board_config = bc_m0_wf;
+      Output("BOARD:M0 WiFi");
+      WiFi_initialize();
+      (WiFi_valid) ? Output("WiFi Valid") : Output("WiFi NotValid");
+#endif // ENABLE_NOTECARD
     }
+#else
+    if (false) {
+    }
+#endif // ENABLE_WIFI
     else {
       // Now we need to determine which of the below we have
       //   Adafruit Feather M0 LoRaWAN Board
 
       // delay (10000); // !!! Removed not sure why I had this - rjb
-
+#if ENABLE_LORAWAN
       if (LW_testRadio()) {
         //   Adafruit Feather M0 LoRaWAN Board
+#if ENABLE_NOTECARD
         if (notecard_exists) {
           board_config = bc_m0_lw_nc;
           Output("BOARD:M0 LoRaWAN w/NC");
@@ -192,12 +268,21 @@ void boardcfg_initialize() {
           Output("BOARD:M0 LoRaWAN");
           LW_initialize(); // Finish initialization
         }
+#else
+        board_config = bc_m0_lw;
+        Output("BOARD:M0 LoRaWAN");
+        LW_initialize(); // Finish initialization
+#endif // ENABLE_NOTECARD
         nextinfo = millis() + 60000; // Give LoRaWAN 1 minute time to Join if OTAA
       }
+#else 
+      if (false) {
+      }
+#endif // ENABLE_LORAWAN
       else {
         Output("LW Disabled");
-
         //   Adafruit Feather M0 Basic Proto
+#if ENABLE_NOTECARD
         if (notecard_exists) {
           board_config = bc_m0_nc;
           Output("BOARD:M0 w/NC");
@@ -206,8 +291,12 @@ void boardcfg_initialize() {
           board_config = bc_m0;
           Output("BOARD:M0");          
         }
+#else
+        board_config = bc_m0;
+        Output("BOARD:M0");    
+#endif // ENABLE_NOTECARD
       }
     }
-#endif
+#endif // ARDUINO_FEATHER_M4
   }
 }

@@ -3,6 +3,8 @@
  *  notecard.cpp - Notecard Functions
  * ======================================================================================================================
  */
+#include "include/features.h"
+#if ENABLE_NOTECARD
 
 #include "include/support.h"
 #include "include/ssbits.h"
@@ -20,6 +22,10 @@
 #include "include/main.h"
 #include "include/notecard_pi.h"
 #include "include/notecard.h"
+#include "include/notecard_ntn_obs.h"
+#include "include/notecard_ntn_info.h"
+
+
 
 /*
  * ======================================================================================================================
@@ -72,7 +78,6 @@ bool notecard_hubsync() {
   J *syncReq = notecard.newRequest("hub.sync");
   if (syncReq == NULL) {
     Output("NC:HS NEW ERR");
-    notecard_exists = false;
     return(false);
   }
 
@@ -82,7 +87,6 @@ bool notecard_hubsync() {
   // sendRequestWithRetry() takes ownership of syncReq.
   // Do not JDelete(syncReq) after this call.
   if (!notecard.sendRequestWithRetry(syncReq, scv.nc_rr)) {
-    notecard_exists = false;
     Output("NC:HS ERR");
     return(false);
   }
@@ -118,7 +122,6 @@ bool notecard_hubsync_status() {
   // The caller must delete the returned response.
   J *statusRsp = notecard.requestAndResponse(statusReq);
   if (statusRsp == NULL) {
-    notecard_exists = false;
     Output("NC:HSS SEND ERR");
     return(false);
   }
@@ -172,12 +175,9 @@ bool notecard_wireless_status() {
   // requestAndResponse() takes ownership of wirelessReq.
   J *wirelessRsp = notecard.requestAndResponse(wirelessReq);
   if (wirelessRsp == NULL) {
-    notecard_exists = false;
     Output("NC:WS SEND ERR");
     return(false);
   }
-
-  notecard_exists = true;
 
   char *wirelessJson = JPrintUnformatted(wirelessRsp);
   if (wirelessJson == NULL) {
@@ -222,12 +222,9 @@ bool notecard_wifi_status() {
   // requestAndResponse() takes ownership of wifiReq.
   J *wifiRsp = notecard.requestAndResponse(wifiReq);
   if (wifiRsp == NULL) {
-    notecard_exists = false;
     Output("NC:WFS SEND ERR");
     return(false);
   }
-
-  notecard_exists = true;
 
   char *wifiJson = JPrintUnformatted(wifiRsp);
   if (wifiJson == NULL) {
@@ -250,270 +247,6 @@ bool notecard_wifi_status() {
 
   Output("NC:WFS READ OK");
   return(true);
-}
-
-/*
- * ======================================================================================================================
- * nc_add_template_body() - build template body from active sensors
- * 
- * Template value | Compact type            | C/C++ equivalent      | Typical range / use 
- * -------------- | ----------------------- | --------------------- | ---------------------------------------------------
- * 11             | 1-byte signed integer   | int8_t                | −128 to 127 
- * 12             | 2-byte signed integer   | int16_t               | −32,768 to 32,767
- * 14             | 4-byte signed integer   | int32_t               | −2,147,483,648 to 2,147,483,647
- * 18             | 8-byte signed integer   | int64_t               | Very large signed counters/timestamps
- * 21             | 1-byte unsigned integer | uint8_t               | 0 to 255
- * 22             | 2-byte unsigned integer | uint16_t              | 0 to 65,535
- * 24             | 4-byte unsigned integer | uint32_t              | 0 to 4,294,967,295
- * 28             | 8-byte unsigned integer | uint64_t              | Very large non-negative counters
- * 14.1           | 4-byte float            | float / float32_t     | Sensor values with fractions
- * 18.1           | 8-byte float            | double / float64_t    | Higher precision, 8-byte cost
- * true           | Boolean                 | bool                  | true or false
- * "text"         | String                  | const char * / string | Variable length; avoid for satellite-critical telemetry
- * ======================================================================================================================
- */
-void nc_add_template_body(J *body) {
-
-  JAddNumberToObject(body, "ts", 24);           // 4 byte unsigned
-  JAddNumberToObject(body, "bv", 14.1);         // 4 byte float
-  JAddNumberToObject(body, "hth", 14.1);        // 4 byte float
-
-  if (!scv.aqs) {
-    // Rain Gauge 1 - Each tip is 0.2mm of rain
-    if (scv.rg1) {
-      JAddNumberToObject(body, "rg1", 14.1);
-      JAddNumberToObject(body, "rgt1", 14.1);
-      JAddNumberToObject(body, "rgp1", 14.1);
-    }
-
-    // Rain Gauge 2 - Each tip is 0.2mm of rain
-    if (nv_op1_state() == OP1_STATE_RAIN) {
-      JAddNumberToObject(body, "rg2", 14.1);
-      JAddNumberToObject(body, "rgt2", 14.1);
-      JAddNumberToObject(body, "rgp2", 14.1);
-    }
- 
-    // OP1 Raw
-    if (nv_op1_state() == OP1_STATE_RAW) {   
-      JAddNumberToObject(body, "op1r", 14.1);
-    }
-
-    // OP1 Distance
-    if ((nv_op1_state() == OP1_STATE_DIST_5M) || (nv_op1_state() == OP1_STATE_DIST_10M)) {
-      JAddNumberToObject(body, "ds", 14.1);
-      JAddNumberToObject(body, "dsr", 14.1);
-    }
-
-    // OP2 Raw
-    if (nv_op2_state() == OP2_STATE_RAW) {
-      JAddNumberToObject(body, "op2r", 14.1);
-    }
-
-    // OP2 Voltaic Battery Voltage
-    if (nv_op2_state() == OP2_STATE_VOLTAIC) {
-      JAddNumberToObject(body, "vbv", 14.1);
-      JAddNumberToObject(body, "vpc", 14.1);
-    }
-
-    // Wind
-    if (scv.wind) {
-      JAddNumberToObject(body, "ws", 14.1); // Wind Speed
-      JAddNumberToObject(body, "wd", 12);   // Wind Direction -2 Byte signed
-      JAddNumberToObject(body, "wg", 14.1); // Wind Gust
-      JAddNumberToObject(body, "wd", 12);   // Wind Gust Direction (Global)
-    }
-  }
-
-  // Air Quality
-  if (PM25AQI_exists) {
-    JAddNumberToObject(body, "pm1e10", 14.1);
-    JAddNumberToObject(body, "pm1e25", 14.1);
-    JAddNumberToObject(body, "pm1e100", 14.1);
-  }
-
-  // BMP1
-  if (BMP_1_exists) {
-    JAddNumberToObject(body, "bt1", 14.1);  // BMP1 Temperature
-    JAddNumberToObject(body, "bp1", 14.1);  // BMP1 Preasure
-  }
-  // BMP2
-  if (BMP_2_exists) {
-    JAddNumberToObject(body, "bt2", 14.1);  // BMP2 Temperature
-    JAddNumberToObject(body, "bp2", 14.1);  // BMP2 Preasure
-
-  }
-
-  // SHT1
-  if (SHT_1_exists) {
-    JAddNumberToObject(body, "st1", 14.1);  // SHT1 Temperature
-    JAddNumberToObject(body, "sh1", 14.1);  // SHT1 Humidity
-  }
-  // SHT2
-  if (SHT_2_exists) {
-    JAddNumberToObject(body, "st2", 14.1);  // SHT2 Temperature
-    JAddNumberToObject(body, "sh2", 14.1);  // SHT2 Humidity
-  }
-
-  if (MCP_1_exists) {
-    JAddNumberToObject(body, "mt1", 14.1);
-  }
-  if (MCP_2_exists) {
-    JAddNumberToObject(body, "mt2", 14.1);
-  }
-  if (MCP_3_exists) {
-    JAddNumberToObject(body, "mt3", 14.1);
-  }
-  if (MCP_4_exists) {
-    JAddNumberToObject(body, "mt4", 14.1);
-  }  
-  if (HTU_exists) {
-    JAddNumberToObject(body, "ht1", 14.1);
-    JAddNumberToObject(body, "hh1", 14.1);
-  }
-  if (TLW_exists) {
-    JAddNumberToObject(body, "tlww", 14.1);
-    JAddNumberToObject(body, "tlwt", 14.1);
-  }
-
-  // Heat Index Temperature
-  if (HI_exists) {
-    JAddNumberToObject(body, "hi", 14.1);   
-  }
-  
-  // Wet Bulb Temperature
-  if (WBT_exists) {
-    JAddNumberToObject(body, "wbt", 14.1);   
-  }
-
-  // Wet Bulb Globe Temperature
-  if (WBGT_exists) {
-    JAddNumberToObject(body, "wbgt", 14.1);
-  }
-
-  if (MSLP_exists) {
-    JAddNumberToObject(body, "mslp", 14.1);
-  }
-
-  // Tinovi Soil Moisture
-  // mux_obs_do(sidx);
-
-  // Dallas Sensors Temperature on mux
-  // dsmux_obs_do(sidx);
-}
-
-/*
- *=======================================================================================================================
- * notecard_set_t_obs() - Set template for obs messages
- *=======================================================================================================================
- */
-bool notecard_set_t_obs() {
-  Output("NC:STO");
-  // Create OBS template
-  J *TemplateReq_Info = notecard.newRequest("note.template");
-  if (TemplateReq_Info == NULL) {
-    Output("NC:STO NEW ERR");
-    return(false);
-  }
-  JAddStringToObject(TemplateReq_Info, "file", scv.nc_qo_obs.c_str());
-  JAddStringToObject(TemplateReq_Info, "format", "compact");
-  JAddNumberToObject(TemplateReq_Info, "port", scv.nc_qo_port_obs);
-
-  J *body = JAddObjectToObject(TemplateReq_Info, "body");
-  JAddStringToObject(body, "info", "text");
-
-  if (notecard.sendRequestWithRetry(TemplateReq_Info, scv.nc_rr)) {  // Retry for up to 5 seconds
-    Output("NC:STO OK");
-  }
-  else {
-    notecard_exists = false;
-    Output("NC:STO ERR");
-    return (false);
-  }
-  return (true);
-}
-
-/*
- *=======================================================================================================================
- * notecard_clr_t_obs() - Set template for obs messages
- *=======================================================================================================================
- */
-bool notecard_clr_t_obs() {
-  Output("NC:CTO");
-  // Clear OBS template
-  J *TemplateReq_Info = notecard.newRequest("note.template");
-  if (TemplateReq_Info == NULL) {
-    Output("NC:CTO NEW ERR");
-    return(false);
-  }
-  JAddStringToObject(TemplateReq_Info, "file", scv.nc_qo_obs.c_str());
-
-  if (notecard.sendRequestWithRetry(TemplateReq_Info, scv.nc_rr)) {  // Retry for up to 5 seconds
-    Output("NC:CTO OK");
-  }
-  else {
-    notecard_exists = false;
-    Output("NC:CTO ERR");
-    return (false);
-  }
-  return (true);
-}
-
-/*
- *=======================================================================================================================
- * notecard_set_t_info() - Set template for info messages
- *=======================================================================================================================
- */
-bool notecard_set_t_info() {
-  Output("NC:STI");
-  // Create INFO template
-  J *TemplateReq_Info = notecard.newRequest("note.template");
-  if (TemplateReq_Info == NULL) {
-    Output("NC:STI NEW ERR");
-    return(false);
-  }
-  JAddStringToObject(TemplateReq_Info, "file", scv.nc_qo_info.c_str());
-  JAddStringToObject(TemplateReq_Info, "format", "compact");
-  JAddNumberToObject(TemplateReq_Info, "port", scv.nc_qo_port_info);
-
-  J *body = JAddObjectToObject(TemplateReq_Info, "body");
-  JAddStringToObject(body, "info", "1"); // 1= is saying we have a payload (pl) of type 1
-                                         // A note will include a tag "pl":"Base64 text string so it cannot break JSON syntax"
-                                         // A 150 byte source message will be ~200 byte Base64 message
-  if (notecard.sendRequestWithRetry(TemplateReq_Info, scv.nc_rr)) {  // Retry for up to 5 seconds
-    Output("NC:STI OK");
-  }
-  else {
-    notecard_exists = false;
-    Output("NC:SSTI ERR");
-    return (false);
-  }
-  return (true);
-}
-
-/*
- *=======================================================================================================================
- * notecard_clr_t_info() - Set template for info messages
- *=======================================================================================================================
- */
-bool notecard_clr_t_info() {
-  Output("NC:CTI");
-  // Create INFO template
-  J *TemplateReq_Info = notecard.newRequest("note.template");
-  if (TemplateReq_Info == NULL) {
-    Output("NC:CTI NEW ERR");
-    return(false);
-  }
-  JAddStringToObject(TemplateReq_Info, "file", scv.nc_qo_info.c_str());
-
-  if (notecard.sendRequestWithRetry(TemplateReq_Info, scv.nc_rr)) {  // Retry for up to 5 seconds
-    Output("NC:CTI OK");
-  }
-  else {
-    notecard_exists = false;
-    Output("NC:CTI ERR");
-    return (false);
-  }
-  return (true);
 }
 
 /*
@@ -566,10 +299,6 @@ bool notecard_scv_validate() {
   if ((scv.nc_esim_method != "p") && (scv.nc_esim_apn == "")) { // aka we have a 2nd sim and apn is null and required
     Output("NC:CFG esim_apn not set");
     ok=false;  
-  }
-  if ((scv.nc_method != "cn") && (scv.nc_wifi_ssid == "")) { // aka we have wifi but ssid is null
-    Output("NC:CFG wifi_ssid not set");
-    ok=false;
   }
   if ((scv.nc_outbound < 0) || (scv.nc_outbound > 43200)) {
     sprintf (msgbuf, "NC:CFG outbound not [0-43200] [%d]. Set to 10", scv.nc_outbound);
@@ -641,6 +370,18 @@ const char *notcard_method() {
 
 /*
  *=======================================================================================================================
+ * notcard_method_terrestrial() - The method without NTN, used when the NTN templates could not be set
+ *=======================================================================================================================
+ */
+const char *notcard_method_terrestrial() {
+    if (scv.nc_method == "cn")  return "cell";
+    if (scv.nc_method == "wn")  return "wifi";
+    if (scv.nc_method == "wcn") return "wifi-cell";
+    return notcard_method();
+}
+
+/*
+ *=======================================================================================================================
  * notecard_update_enable() - Allow firmware downloads from Notehub.
  *
  * Call once during initialization if you want to explicitly enable downloads.
@@ -668,32 +409,10 @@ bool notecard_update_enable() {
 
 /*
  *=======================================================================================================================
- * notecard_initialize() - Set "notecard_exists" and initialize if found
+ * notecard_hub_set() - Send hub.set (product, mode, outbound, inbound) from scv. Used at boot and by NCMODE/NCOBI/NCIBI
  *=======================================================================================================================
  */
-void notecard_initialize() {
-  Output("NC:INIT");
-
-  if (!I2C_Device_Exist(NOTECARD_I2C_ADDRESS)) {
-    Output("NC:NF");
-    notecard_exists = false;
-    return;
-  }
-
-  if (!notecard_scv_validate()) {
-    notecard_exists = false;
-    return;
-  }
-
-  // Notecard does not use N2S. So we should report no n2s file.
-  SystemStatusBits &= ~SSB_SD;  // Turn Off Bit 
-
-  notecard.begin();  // I2C, default address 0x17
-
-  if (SerialConsoleEnabled && scv.nc_debug) {
-    notecard.setDebugOutputStream(Serial);  // Echo Notecard request/response traffic to console
-  }
-
+bool notecard_hub_set() {
   // =======================================================================================================================
   // hub.set - 
   // Is the Notecard request used to configure how the Notecard identifies itself and communicates with Notehub. 
@@ -702,9 +421,8 @@ void notecard_initialize() {
   // =======================================================================================================================
   J *hubReq = notecard.newRequest("hub.set");
   if (hubReq == NULL) {
-    Output("NC:NEW ERR");
-    notecard_exists = false;
-    return;
+    Output("NC:HSET NEW ERR");
+    return (false);
   }
 
   // Direct Notecard library diagnostic output to the host debug serial port.
@@ -746,18 +464,57 @@ void notecard_initialize() {
   // hardware race condition on cold boot and the Notecard must be ready to
   // receive and process the message.
   if (notecard.sendRequestWithRetry(hubReq, scv.nc_rr)) {  // Retry for up to 5 seconds
-    Output("NC:HS OK");
+    Output("NC:HSET OK");
+    return (true);
   }
-  else {
+  Output("NC:HSET ERR");
+  return (false);
+}
+
+/*
+ *=======================================================================================================================
+ * notecard_initialize() - Set "notecard_exists" and initialize if found
+ *=======================================================================================================================
+ */
+void notecard_initialize() {
+  Output("NC:INIT");
+
+  if (!I2C_Device_Exist(NOTECARD_I2C_ADDRESS)) {
+    Output("NC:NF");
     notecard_exists = false;
-    Output("NC:HS ERR");
+    return;
+  }
+
+  if (!notecard_scv_validate()) {
+    notecard_exists = false;
+    return;
+  }
+
+  // Notecard does not use N2S. So we should report no n2s file.
+  SystemStatusBits &= ~SSB_N2S;  // Turn Off Bit 
+
+  notecard.begin();  // I2C, default address 0x17
+
+  if (SerialConsoleEnabled && scv.nc_debug) {
+    notecard.setDebugOutputStream(Serial);  // Echo Notecard request/response traffic to console
+  }
+
+  if (!notecard_hub_set()) {
+    notecard_exists = false;
     return;
   }
 
   // =======================================================================================================================
   // card.wireless - Cellular SIM policy
+  //   Only when nc_method includes cellular (c, cn, wc, wcn). With nc_method "w" there is no cellular
+  //   transport, and on a WiFi-only Notecard there is no modem, so card.wireless can return an error and
+  //   stop the Notecard from initializing. nc_esim_method is always set ("p" by default) by
+  //   notecard_scv_validate(), so it can not be used to decide this.
   // =======================================================================================================================
-  if (scv.nc_esim_method.length() > 0) {
+  bool nc_cellular = (scv.nc_method == "c")  || (scv.nc_method == "cn") ||
+                     (scv.nc_method == "wc") || (scv.nc_method == "wcn");
+
+  if (nc_cellular) {
     J *wirelessReq = notecard.newRequest("card.wireless");
     if (wirelessReq == NULL) {
       Output("NC:CW NEW ERR");
@@ -793,12 +550,15 @@ void notecard_initialize() {
       return;
     }
   }
+  else {
+    Output("NC:CW SKIP NO CELL");
+  }
 
   // =======================================================================================================================
   // card.wifi
   // =======================================================================================================================
-  if ((scv.nc_method == "w")  || (scv.nc_method == "cw") || (scv.nc_method == "cwn") ||
-      (scv.nc_method == "wc") || (scv.nc_method == "wn") || (scv.nc_method == "wcn")) {
+  if ((scv.nc_method == "w")  || (scv.nc_method == "wc") ||
+      (scv.nc_method == "wn") || (scv.nc_method == "wcn")) {
 
     J *wifiReq = notecard.newRequest("card.wifi");
     if (wifiReq == NULL) {
@@ -823,6 +583,29 @@ void notecard_initialize() {
   }
 
   // =======================================================================================================================
+  // NTN templates - set before card.transport. Notehub must get the templates over cellular/WiFi before
+  // any satellite note can be decoded. If a template fails, do not enable NTN this boot.
+  // =======================================================================================================================
+  const char *method = notcard_method();      // Also sets notecard_ntn_enabled for cn, wn, wcn
+
+  if (notecard_ntn_enabled) {
+    bool t_info = notecard_set_t_info();
+    bool t_obs  = notecard_set_t_obs();
+    if (!t_info || !t_obs) {
+      Output("NC:NTN OFF TEMPLATE ERR");
+      notecard_ntn_enabled = false;
+      method = notcard_method_terrestrial();
+      notecard_clr_t_info();                  // Send plain JSON notes this boot, so no template may remain
+      notecard_clr_t_obs();
+    }
+  }
+  else {
+    // Clear any prior templates, we are not using them (e.g. changed from wcn to wc)
+    notecard_clr_t_info();
+    notecard_clr_t_obs();
+  }
+
+  // =======================================================================================================================
   // card.transport
   // =======================================================================================================================
   J *transportReq = notecard.newRequest("card.transport");
@@ -832,7 +615,7 @@ void notecard_initialize() {
     return;
   }
 
-  JAddStringToObject(transportReq, "method", notcard_method());
+  JAddStringToObject(transportReq, "method", method);
 
   if (notecard.sendRequestWithRetry(transportReq, scv.nc_rr)) {
     Output("NC:CT OK");
@@ -858,20 +641,7 @@ void notecard_initialize() {
   // =======================================================================================================================
   notecard_pi_set_charging();
 
-  // =======================================================================================================================
-  // NTN Enabled - setup info and obs templates
-  // =======================================================================================================================
-  if (notecard_ntn_enabled) {
-    notecard_set_t_info();
-    notecard_set_t_obs();
-  }
-  else {
-    // Clear any prior templates, we are not using them
-    notecard_clr_t_info();
-    notecard_clr_t_obs();
-  }
-  
-  notecard_hubsync();
+  notecard_hubsync();          // Sends the templates to Notehub over cellular/WiFi (cell-ntn tries cellular first)
   notecard_hubsync_status();
 
   notecard_exists = true;
@@ -963,7 +733,7 @@ bool notecard_rtc_sync() {
       }
     }
     else {
-      Output("NC:STCS NO RESP");
+      Output("NC:RTCS NO RESP");
     }
 
     if (attempt + 1 < MAX_ATTEMPTS) {
@@ -997,18 +767,22 @@ void notecard_qtt_obs(char *obs) {
     return;
   }
 
+  // Parse the observation first - if it is not valid JSON don't queue an empty note
+  J *body = JParse(obs);
+  if (body == NULL) {
+    Output("NC:QTTO JSON ERR");
+    return;
+  }
+
   J *req = notecard.newRequest("note.add");
   if (req == NULL) {
     Output("NC:QTTO NEWERR");
+    JDelete(body);              // Not attached to a request yet, so we must free it
     return;
   }
 
   JAddStringToObject(req, "file", scv.nc_qo_obs.c_str());
-
-  J *body = JParse(obs);
-  if (body != NULL) {
-    JAddItemToObject(req, "body", body);
-  }
+  JAddItemToObject(req, "body", body);   // req now owns body, freed with req
 
   if ((scv.nc_mode == "mm") || (scv.nc_outbound == 0)) { 
     // Minimum Mode - we are responsible for calling hub.sync, aka synchronize with Notehub now
@@ -1059,18 +833,22 @@ void notecard_qtt_info(char *info) {
     return;
   }
 
+  // Parse the info first - if it is not valid JSON don't queue an empty note
+  J *body = JParse(info);
+  if (body == NULL) {
+    Output("NC:QTTI JSON ERR");
+    return;
+  }
+
   J *req = notecard.newRequest("note.add");
   if (req == NULL) {
     Output("NC:QTTI NEW ERR");
+    JDelete(body);              // Not attached to a request yet, so we must free it
     return;
   }
 
   JAddStringToObject(req, "file", scv.nc_qo_info.c_str());
-
-  J *body = JParse(info);
-  if (body != NULL) {
-    JAddItemToObject(req, "body", body);
-  }
+  JAddItemToObject(req, "body", body);   // req now owns body, freed with req
 
   // Lets force the transmission of info to nothub, ignoring mode and queuing policies
   JAddBoolToObject(req, "sync", true);
@@ -1100,3 +878,5 @@ void notecard_qtt_info(char *info) {
     Output(buf);
   }
 }
+
+#endif // ENABLE_NOTECARD

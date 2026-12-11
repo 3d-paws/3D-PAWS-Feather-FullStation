@@ -3,11 +3,16 @@
  *  lorawan.cpp - LoRaWAN Functions
  * ======================================================================================================================
  */
+#include "include/features.h"
+
+#if ENABLE_LORAWAN
+
 #include "include/support.h"
 #include "include/output.h"
 #include "include/nvcf.h"
 #include "include/main.h"
 #include "include/lorawan.h"
+#include "include/eeprom.h"
 
 /*
  * ======================================================================================================================
@@ -23,7 +28,7 @@ const lmic_pinmap lmic_pins = {
     .nss = LORA_WIFI_SS,             // LORA SPI Slave Select - We set this pin high to disable LoRa, prior to accessing the SD card
     .rxtx = LMIC_UNUSED_PIN,
     .rst = 4,
-    .dio = {3, 6, LMIC_UNUSED_PIN},
+    .dio = {3, LORA_DIO1, LMIC_UNUSED_PIN},  // the radio's DIO0, DIO1 and DIO2 interrupt outputs. 
     .rxtx_rx_active = 0,
     .rssi_cal = 8,              // LBT cal for the Adafruit Feather M0 LoRa, in dB
     .spi_freq = 8000000,
@@ -36,6 +41,11 @@ unsigned long LW_LastTransmitTime = 0;
 uint32_t DEV_ADDR;
 uint8_t  NWK_SKEY[16];
 uint8_t  APP_SKEY[16];
+
+// ABP uplink frame counter is saved to EEPROM every LW_FCNT_SAVE_EVERY uplinks. At boot the saved value
+// plus LW_FCNT_SAVE_EVERY is used, so a counter value already sent is never reused after a reset.
+#define LW_FCNT_SAVE_EVERY 16
+uint32_t lw_fcnt_saved = 0;
 
 // LoRaWAN parameters (TTN) OTA
 uint8_t  APP_EUI[8];   // This EUI must be in little-endian format, so least-significant-byte first. Aka flip the order
@@ -103,7 +113,7 @@ void LW_Display_OTAA_SessionKeys() {
  */
 bool LW_isJoined() {
   if (scv.lw_mode == "OTAA") {
-    if (LMIC.netid) {
+    if (LMIC.devaddr != 0) {   // LMIC uses devaddr==0 as "no session"; netid can legitimately be 0 (private networks)
       return (true);
     }
     else {
@@ -121,7 +131,7 @@ bool LW_isJoined() {
  * ======================================================================================================================
  */
 bool LW_Joining() {
-  if ((LMIC.netid == 0) && (LMIC.opmode & OP_JOINING)) {
+  if ((LMIC.devaddr == 0) && (LMIC.opmode & OP_JOINING)) {
     return (true);
   }
   else {
@@ -135,12 +145,51 @@ bool LW_Joining() {
  * ======================================================================================================================
  */
 bool LW_NeedToJoin() {
-  if ((LMIC.netid == 0) && !(LMIC.opmode & OP_JOINING)) {
+  if ((LMIC.devaddr == 0) && !(LMIC.opmode & OP_JOINING)) {
     return (true);
   }
   else {
     return (false);
   }
+}
+
+/*
+ * ======================================================================================================================
+ * LW_Join_Check() - Called every loop() pass. On an OTAA device, start a join if we are not joined
+ *   (no devaddr) and no join is in progress. LMIC runs the join in the background; EV_JOINED sets devaddr.
+ *   ABP devices are joined by LMIC_setSession() in LW_initialize() and never need this.
+ * ======================================================================================================================
+ */
+void LW_Join_Check() {
+  if (LW_valid && (scv.lw_mode == "OTAA")) {
+    if (LW_NeedToJoin()) {
+      LMIC_startJoining();  // Triggers join process
+    }
+  }
+}
+
+/*
+ * ======================================================================================================================
+ * LW_SetDataRate() - Apply lw_sf / lw_txpwr. Called at init and again on EV_JOINED, because the join leaves
+ *                    LMIC at the join data rate (US915 DR0, AS923 SF10) and ADR is off.
+ * ======================================================================================================================
+ */
+void LW_SetDataRate() {
+  if (scv.lw_sf == 8) {
+    LMIC_setDrTxpow(DR_SF8, scv.lw_txpwr);
+  }
+  else { // Default
+    LMIC_setDrTxpow(DR_SF7, scv.lw_txpwr);
+  }
+}
+
+/*
+ * ======================================================================================================================
+ * LW_PayloadMax() - Largest application payload for the configured SF in this region
+ * ======================================================================================================================
+ */
+int LW_PayloadMax() {
+  return ((scv.lw_sf == 8) ? LORA_PAYLOAD_SF8 : LORA_PAYLOAD);
 }
 
 /*
@@ -172,6 +221,7 @@ void onEvent (ev_t ev) {
             Output("LW:EV_JOINED - WE ARE ONLINE");
             LW_Display_OTAA_SessionKeys();
             LMIC_setLinkCheckMode(0);
+            LW_SetDataRate();  // Join leaves LMIC at the join DR (US915 DR0 = 11 bytes), ADR is off
             break;
         /*
         || This event is defined but not used in the code. No
@@ -192,6 +242,11 @@ void onEvent (ev_t ev) {
             Output (msgbuf);
             if (LMIC.txrxFlags & TXRX_ACK) {
               Output("LW:Received ack");
+            }
+            // ABP: save the uplink frame counter every LW_FCNT_SAVE_EVERY uplinks
+            if ((scv.lw_mode == "ABP") && ((LMIC.seqnoUp - lw_fcnt_saved) >= LW_FCNT_SAVE_EVERY)) {
+              lw_fcnt_saved = LMIC.seqnoUp;
+              EEPROM_LW_FcntSave(DEV_ADDR, lw_fcnt_saved);
             }
             /*
             if (LMIC.dataLen == 4) {
@@ -254,7 +309,7 @@ void onEvent (ev_t ev) {
  */
 void LW_WaitGap() {
 
-  while ((LW_LastTransmitTime + (LORA_TRANSMIT_GAP * 1000)) > millis()) {
+  while ((uint32_t)(millis() - LW_LastTransmitTime) < ((uint32_t)LORA_TRANSMIT_GAP * 1000UL)) {
     BackGroundWork(); // Calls os_runloop_once() which will set EV_TXCOMPLETE when it arrives, clearing OP_TXRXPEND
   }
 }
@@ -265,30 +320,39 @@ void LW_WaitGap() {
  * ======================================================================================================================
  */
 void LW_WaitBetween(int wait_seconds) {
-  uint64_t TimeFromNow = millis() + (wait_seconds *1000);
+  uint32_t wait_start = millis();
+  uint32_t wait_ms    = (uint32_t)wait_seconds * 1000UL;
 
   sprintf (Buffer32Bytes, "LW:WaitBTWN(%ds)", wait_seconds);
   Output(Buffer32Bytes);
 
-  while(TimeFromNow > millis()) {
+  while ((uint32_t)(millis() - wait_start) < wait_ms) {
     BackGroundWork(); // Calls os_runloop_once() which will set EV_TXCOMPLETE when it arrives, clearing OP_TXRXPEND
   }
 }
 
 /*
  * ======================================================================================================================
- * LW_WaitOnTXRXPEND() - wait a while and see if the pending message clears, return true if cleared
+ * LW_WaitOnTXRXPEND() - wait a while for the LMIC TX path to be free, return true if it is
+ *
+ *   Uses LMIC_queryTxReady(), the same test LMIC_setTxData2() uses to refuse a message as busy.
+ *   OP_TXRXPEND alone is not enough: LMIC_setTxData2() sets OP_TXDATA (queued), and OP_TXRXPEND is only
+ *   set later when the radio actually starts (after os_runloop_once() runs, and after any duty cycle or
+ *   channel wait). Checking only OP_TXRXPEND returned "not busy" while a message was still queued.
+ *
+ *   Free means the whole uplink is done: transmitted and both RX windows closed (EV_TXCOMPLETE).
  * ======================================================================================================================
  */
 bool LW_WaitOnTXRXPEND(int wait_seconds) {
-  uint64_t TimeFromNow = millis() + (wait_seconds *1000);
+  uint32_t wait_start = millis();
+  uint32_t wait_ms    = (uint32_t)wait_seconds * 1000UL;
 
   sprintf (Buffer32Bytes, "LW:WaitOnTX(%ds)", wait_seconds);
   Output(Buffer32Bytes);
 
-  while(TimeFromNow > millis()) {
-    if (LMIC.opmode & OP_TXRXPEND) {
-      BackGroundWork(); // Calls os_runloop_once() which will set EV_TXCOMPLETE when it arrives, clearing OP_TXRXPEND
+  while ((uint32_t)(millis() - wait_start) < wait_ms) {
+    if (!LMIC_queryTxReady()) {
+      BackGroundWork(); // Calls os_runloop_once() which sends the queued message and sets EV_TXCOMPLETE, freeing the TX path
     }
     else {
       Output("LW:TX NOT BUSY");
@@ -315,7 +379,9 @@ bool LW_Send(char *msg) {
 
   LW_WaitGap();
 
-  if (LMIC.opmode & OP_TXRXPEND) {
+  // LMIC_queryTxReady() checks OP_POLL, OP_TXDATA, OP_JOINING and OP_TXRXPEND,
+  // the same test LMIC_setTxData2() uses to refuse a message as busy.
+  if (!LMIC_queryTxReady()) {
     // The below wait and retry might not be needed since adding LW_WaitGap()
 
     // Do not queue a new transmission while the previous one is still pending
@@ -326,26 +392,40 @@ bool LW_Send(char *msg) {
     LW_WaitOnTXRXPEND(10); 
     
     Output("LW:Retry");    
-    if (LMIC.opmode & OP_TXRXPEND) {
+    if (!LMIC_queryTxReady()) {
       Output("LW:Busy, MSG NOT Sent");
       return (false);
     }
   }
 
-  // We only get here if OP_TXRXPEND is not set.
+  // We only get here if the LMIC TX path is not busy.
+
+  size_t len = strlen(msg);
+  if (len > MAX_LEN_PAYLOAD) {          // LMIC_setTxData2() takes a u1_t length, so a longer message would be cut off
+    sprintf(msgbuf, "LW:MSG Too Long %u", (unsigned)len);
+    Output(msgbuf);
+    return (false);
+  }
 
   // Prepare upstream data transmission at the next possible time.
   // Transmit on port 1 (the first parameter); you can use any value from 1 to 223 (others are reserved).
   // Don't request an ack (the last parameter, if not zero, requests an ack from the network).
   // Remember, acks consume a lot of network resources; don't ask for an ack unless you really need it.
   Output("LW:MSG Queuing");
-  LMIC_setTxData2(1, (uint8_t*)msg, strlen(msg), 0);
+  lmic_tx_error_t rc = LMIC_setTxData2(1, (uint8_t*)msg, (u1_t)len, 0);
+  if (rc != LMIC_ERROR_SUCCESS) {
+    // -1 TX_BUSY, -2 TX_TOO_LARGE, -3 TX_NOT_FEASIBLE (too long for current data rate), -4 TX_FAILED
+    sprintf(msgbuf, "LW:MSG NOT Queued ERR %d", (int)rc);
+    Output(msgbuf);
+    return (false);     // Caller saves the message to N2S
+  }
   Output("LW:MSG Queued");
 
   // Using the time of the actual transmission, i.e., when the packet is queued and sent, 
   // not when EV_TXCOMPLETE fires. EV_TXCOMPLETE only occurs after the uplink plus both RX 
   // windows have finished, so using that would add extra seconds that are not airtime and 
   // will distort your duty‑cycle / fair‑use spacing.
+  // Only set when a message was really queued.
   LW_LastTransmitTime = millis(); // Set Last Transmit Time, aids in forcing a time gap between transmissions
   return(true);
 }
@@ -379,8 +459,6 @@ const char* LW_Region() {
  *=======================================================================================================================
  */
 void LW_Show_FreqPlan() {
-  int maxCh;
-
   if (!LW_valid) {
     return;
   }
@@ -388,34 +466,35 @@ void LW_Show_FreqPlan() {
   sprintf(Buffer32Bytes, "LW %s Channels:", LW_Region());
   Output(Buffer32Bytes);
 
-#if defined(CFG_eu868) || defined(CFG_in866) || defined(CFG_kr920)
-  // Classic LMIC EU868: SINGLE u2_t channelMap
-  maxCh = 16;
-  for (int i = 0; i < maxCh; i++) {
-    if (LMIC.channelMap & (1U << i)) {  // Direct bit test
-#elif defined(CFG_us915) || defined(CFG_au915) || defined(CFG_as923)
-  // MCCI LMIC US915: ARRAY u2_t channelMap[]
-  maxCh = 80;  // 72 fixed + 8 extra channels
-  for (int i = 0; i < maxCh; i++) {
-    if (LMIC.channelMap[i >> 4] & (1U << (i & 15))) {  // Array bitmask
+#if CFG_LMIC_EU_like
+  // EU868, IN866, KR920, AS923: single u2_t channelMap, frequencies in channelFreq[]
+  for (int i = 0; i < MAX_CHANNELS; i++) {
+    if (!(LMIC.channelMap & (1U << i))) continue;
+    uint32_t freq = LMIC.channelFreq[i] & ~(uint32_t)3;   // Low 2 bits hold the band index
+    if (freq == 0) continue;
+#elif CFG_LMIC_US_like
+  // US915, AU915: u2_t channelMap[] array, 64 x 125kHz + 8 x 500kHz fixed channels
+  for (int i = 0; i < 72; i++) {
+    if (!(LMIC.channelMap[i >> 4] & (1U << (i & 15)))) continue;
+    uint32_t freq;
+#if defined(CFG_us915)
+    freq = (i < 64) ? US915_125kHz_UPFBASE + i * US915_125kHz_UPFSTEP          // 902.3 + i*0.2
+                    : US915_500kHz_UPFBASE + (i - 64) * US915_500kHz_UPFSTEP;  // 903.0 + n*1.6
+#else // CFG_au915
+    freq = (i < 64) ? AU915_125kHz_UPFBASE + i * AU915_125kHz_UPFSTEP          // 915.2 + i*0.2
+                    : AU915_500kHz_UPFBASE + (i - 64) * AU915_500kHz_UPFSTEP;  // 915.9 + n*1.6
+#endif
 #else
   Output("Unknown region");
   return;
+  {
+    uint32_t freq = 0; int i = 0;   // Keeps the shared print code below compiling
 #endif
+    uint16_t mhz  = freq / 1000000;           // 902
+    uint16_t frac = (freq / 10000) % 100;     // 30 -> "902.30"
 
-#if defined(CFG_eu868) || defined(CFG_in866) || defined(CFG_kr920)
-      uint32_t freq100Hz = LMIC.channelFreq[i];  // Hz * 100
-#else
-      // US915: 902.3-914.9 MHz (channels 0-71), skip X-channels
-      if (i >= 72) continue;
-      uint32_t freq100Hz = 902300000UL + (i * 200000UL);  // 902.3 + i*0.2 MHz
-#endif
-      uint16_t mhz = freq100Hz / 1000000;        // MHz (902)
-      uint16_t khz = (freq100Hz / 10000) % 100;  // kHz fraction (30)
-
-      sprintf (Buffer32Bytes, "Ch %d: %u.%02u", i, mhz, khz);  // "Ch 0: 902.30"
-      Output (Buffer32Bytes);
-    }
+    sprintf (Buffer32Bytes, "Ch %d: %u.%02u", i, mhz, frac);  // "Ch 0: 902.30"
+    Output (Buffer32Bytes);
   }
 
   // LMIC.txpow is determined dynamically in functions like updateTx() based on band settings, 
@@ -453,6 +532,8 @@ void LW_initialize() {
   Output ("LW:INIT");
   bool invalid=false;
 
+  pinMode(LORA_DIO1, INPUT);
+
   if (scv.lw_mode != "ABP" && scv.lw_mode != "OTAA") {
     Output("lw_mode - Invalid");
     invalid=true;
@@ -469,7 +550,7 @@ void LW_initialize() {
     scv.lw_txpwr = 14;
   }
 
-  else if (scv.lw_mode == "OTAA") {
+  if (scv.lw_mode == "OTAA") {
     Output ("LW:MODE OTAA");
     
     if (!isValidHexString(scv.otaa_joineui.c_str(), 16)) {
@@ -542,8 +623,27 @@ void LW_initialize() {
     // Used For ABP Setup
     LMIC_setSession(0x1, DEV_ADDR, NWK_SKEY, APP_SKEY); // Set up LoRaWAN using ABP
 
-    // TTN uses SF9 for its RX2 downlink window. - was after check mode
+    // LMIC_setSession() sets the uplink frame counter to 0. The network server drops uplinks whose
+    // counter is not higher than the last one it received, so restore it from EEPROM.
+    uint32_t seqno;
+    if (EEPROM_LW_FcntRead(DEV_ADDR, &seqno)) {
+      LMIC.seqnoUp = seqno + LW_FCNT_SAVE_EVERY;  // Skip past any sent after the last save
+    }
+    else {
+      LMIC.seqnoUp = 0;
+      Output(eeprom_exists ? "LW:FCNT NEW" : "LW:FCNT NOT SAVED NO EEPROM");
+    }
+    lw_fcnt_saved = LMIC.seqnoUp;
+    EEPROM_LW_FcntSave(DEV_ADDR, lw_fcnt_saved);   // Save now so repeated reboots keep moving forward
+    sprintf (msgbuf, "LW:FCNT %lu", (unsigned long) LMIC.seqnoUp);
+    Output (msgbuf);
+
+#if defined(CFG_eu868)
+    // TTN EU868 uses SF9 for RX2 instead of the LoRaWAN default SF12.
+    // Other regions: the LMIC default (DR_DNW2) already matches TTN
+    //   US915/AU915 DR8 (SF12 500kHz), AS923/IN866 SF10, KR920 SF12
     LMIC.dn2Dr = DR_SF9;
+#endif
   }
 
   // LMIC_setAdrMode(0) vs LMIC_setAdrMode(1)
@@ -619,12 +719,7 @@ void LW_initialize() {
     (~120 mA (0.12 amp) peak at 20 dBm)  but offering better range.
   */
   // Optional: Set initial Data Rate (DR) (server will override) unless LMIC_setAdrMode(0);
-  if (scv.lw_sf == 8) {
-    LMIC_setDrTxpow(DR_SF8, scv.lw_txpwr);
-  }
-  else { // Default
-    LMIC_setDrTxpow(DR_SF7, scv.lw_txpwr);
-  }
+  LW_SetDataRate();
 
   // For the below defines see: MCCI_LoRaWAN_LMIC_library/project_config/lmic_project_config.h
   #if defined(CFG_eu868)
@@ -706,3 +801,5 @@ void LW_initialize() {
   LW_valid = true;
   LW_Show_FreqPlan();
  }
+
+ #endif // ENABLE_LORAWAN

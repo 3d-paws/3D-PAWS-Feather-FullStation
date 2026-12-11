@@ -44,15 +44,20 @@ void mux_deselect_all() {
  * mux_channel_set() - set mux channel
  *=======================================================================================================================
  */
-void mux_channel_set(uint8_t channel) {
-  if (channel >= MUX_CHANNELS) return;
+bool mux_channel_set(uint8_t channel) {
+  if (channel >= MUX_CHANNELS) return (false);
 /*
   sprintf (Buffer32Bytes, "MUX:CHANNEL:%d SET", channel);
   Output (Buffer32Bytes);
 */
   Wire.beginTransmission(MUX_ADDR);
   Wire.write(1 << channel);
-  Wire.endTransmission();  
+  if (Wire.endTransmission() != 0) {   // NACK - mux is still on the previous channel
+    sprintf (Buffer32Bytes, "MUX:CH%d SET ERR", channel);
+    Output (Buffer32Bytes);
+    return (false);
+  }
+  return (true);
 }
 
 /* 
@@ -66,40 +71,50 @@ void mux_obs_do(int &sidx) {
  
     for (int c=0; c<MUX_CHANNELS; c++) {
       if (mux[c].inuse) {
-        mux_channel_set(c);
+        bool chan_ok = mux_channel_set(c);   // false = still on previous channel, do not read
         for (int s = 0; s < MAX_CHANNEL_SENSORS; s++) {
 
           // Tinovi Soil Moisture
           if (mux[c].sensor[s].type == m_tsm) {
-            tsm.newReading();
-            delay(100);
+            float e25 = -999.9;
+            float ec  = -999.9;
+            float vwc = -999.9;
+            float t   = QC_ERR_T;
+            // newReading() waits 300ms then returns state: -1 no response, 0 sensor error, 1 ok
+            if (chan_ok && (tsm.newReading() == 1)) {
+              e25 = tsm.getE25();
+              ec  = tsm.getEC();
+              vwc = tsm.getVWC();
+              t   = qc_temperature(tsm.getTemp());
+            }
+            else {
+              sprintf (Buffer32Bytes, "TSM-%d:READ ERR", mux[c].sensor[s].id);
+              Output (Buffer32Bytes);
+            }
 
             sprintf (Buffer32Bytes, "tsme25-%d", mux[c].sensor[s].id);
             strcpy (obs.sensor[sidx].id, Buffer32Bytes);
             obs.sensor[sidx].type = F_OBS;
-            obs.sensor[sidx].f_obs = (float) tsm.getE25();
-            obs.sensor[sidx++].inuse = true;
+            obs.sensor[sidx].f_obs = e25;
+            OBS_Next(sidx);
 
             sprintf (Buffer32Bytes, "tsmec-%d", mux[c].sensor[s].id);
             strcpy (obs.sensor[sidx].id, Buffer32Bytes);
             obs.sensor[sidx].type = F_OBS;
-            obs.sensor[sidx].f_obs = (float) tsm.getEC();
-            obs.sensor[sidx++].inuse = true;
+            obs.sensor[sidx].f_obs = ec;
+            OBS_Next(sidx);
 
             sprintf (Buffer32Bytes, "tsmvwc-%d", mux[c].sensor[s].id);
             strcpy (obs.sensor[sidx].id, Buffer32Bytes);
             obs.sensor[sidx].type = F_OBS;
-            obs.sensor[sidx].f_obs = (float) tsm.getVWC();
-            obs.sensor[sidx++].inuse = true; 
-
-            float t = tsm.getTemp();
-            t = (isnan(t) || (t < QC_MIN_T)  || (t > QC_MAX_T))  ? QC_ERR_T  : t;
+            obs.sensor[sidx].f_obs = vwc;
+            OBS_Next(sidx);
 
             sprintf (Buffer32Bytes, "tsmt-%d", mux[c].sensor[s].id);
             strcpy (obs.sensor[sidx].id, Buffer32Bytes);
             obs.sensor[sidx].type = F_OBS;
             obs.sensor[sidx].f_obs = (float) t;
-            obs.sensor[sidx++].inuse = true;
+            OBS_Next(sidx);
           } // Tinovi Soil Moisture
         } // for
       } // in use
@@ -122,7 +137,9 @@ void mux_scan() {
 
     int tsm_id = 0; // Tinovi Soil Moisture sensor id counter
     for (int c=0; c<MUX_CHANNELS; c++) {
-      mux_channel_set(c);
+      if (!mux_channel_set(c)) {
+        continue;                        // Could not select, do not credit the previous channel's sensor here
+      }
       int s = 0;
 
       // Test for Tinovi Soil Moisture sensor
@@ -158,7 +175,7 @@ void mux_scan() {
  */
 void mux_info(char *rest, int size, const char *&comma) {
   if (MUX_exists) {
-    char buf[64];
+    char buf[96];                                   // Worst case 8 TSMs = 69 bytes
     sprintf (buf, "%s\"mux\":\"TSM:", comma);
 
     int count=0;
@@ -175,7 +192,7 @@ void mux_info(char *rest, int size, const char *&comma) {
         }
       }
     }
-    if (!count) {
+    if (count) {
       sprintf (buf+strlen(buf), "\"");
     }
     else {

@@ -97,8 +97,13 @@ gps.hdop.hdop() returns the Horizontal Dilution of Precision value from the GPS 
   Running feather with GPS off =  0.0364 A
   Running feather with GPS on  = ~0.0745 A
 
-The RST pin on the Adafruit Mini GPS PA1010D is an active-low hardware reset input: pulling it to ground puts 
-the GPS chip into reset; releasing it allows the receiver to start running again.
+GPS wake (D0 to GPS RX, GPS RST not connected):
+  Once in standby the PA1010D does not answer on I2C, so it cannot be woken over I2C. Standby ends on any
+  byte on its UART, so D0 (GPS_RX_PIN) is wired to the GPS RX pin (not WAKE) and pulsed LOW to wake it (bench tested).
+  D0 is held HIGH the rest of the time: the UART idle level, which also stops a floating RX from waking
+  the GPS by itself. The receiver keeps its satellite data, so a wake gives a hot start (about 1 s).
+  Backup mode ($PMTK225,4) is not used: it cannot be woken this way.
+  A hung GPS is recovered by the daily reboot, which power-cycles the station (DeviceReset()).
 */
 
 /*
@@ -131,74 +136,97 @@ float  gps_hdop=9999.9;
 
 /*
  * ======================================================================================================================
- * gps_reset() - Toggle GPS reset Pin
+ * gps_rx_pulse() - Wake the PA1010D from standby. Standby ends on any byte on the GPS UART,
+ *   and a LOW pulse on RX looks like a start bit.
  * =======================================================================================================================
  */
-void gps_reset() {
-  Output ("GPS:RESET");
-  digitalWrite(GPS_RST_PIN, LOW);   // assert reset
-  delay(20);                        // hold for 20ms
-  digitalWrite(GPS_RST_PIN, HIGH);  // release reset
-  delay(500);
+static void gps_rx_pulse() {
+  Output ("GPS:RX PULSE");
+  digitalWrite(GPS_RX_PIN, LOW);
+  delay(10);                          // At 9600 baud one byte is ~1 ms; 10 ms is plenty
+  digitalWrite(GPS_RX_PIN, HIGH);
 }
 
 /*
  * ======================================================================================================================
- * gps_wake() - 36 mA at 3.3 V during acquisition; in regular tracking it’s about 28 mA
- * 
- * Caveat: Once the PA1010D is in standby or backup, I2C failes to respond to command and wake pin. Reset needed.
- * 
- * Pulling the RST pin low performs a full hardware reset on the PA1010D, clearing firmware state, 
- * PMTK settings (returns to full power 1Hz mode), and I2C buffer. 
- * 
- * Hardware reset is used because it reliably restores I2C communication on this hardware. Retained navigation state and 
- * configuration behavior depend on the receiver and backup-power conditions.
+ * gps_wait_present() - After a wake the PA1010D takes a moment to answer on I2C. Poll instead of a single check.
+ * =======================================================================================================================
+ */
+static bool gps_wait_present(uint32_t timeout_ms) {
+  uint32_t start = millis();
+  do {
+    if (I2C_Device_Exist(GPS_ADDRESS)) {
+      return (true);
+    }
+    delay(50);
+  } while ((uint32_t)(millis() - start) < timeout_ms);
+  return (false);
+}
+
+/*
+ * ======================================================================================================================
+ * gps_send() - Send one PMTK command in a single I2C write and report whether the GPS ACKed it.
+ *   Used in place of myI2CGPS.sendMTKpacket(), which always returns true and, for a short command,
+ *   still sends 6 empty I2C transactions 10 ms apart. Commands here are under 64 bytes (SAMD Wire buffer).
+ * =======================================================================================================================
+ */
+static bool gps_send(const char *cmd) {
+  Wire.beginTransmission(GPS_ADDRESS);
+  Wire.write((const uint8_t *) cmd, strlen(cmd));
+  bool ok = (Wire.endTransmission() == 0);
+  delay(10);                          // The module needs about 10 ms to process incoming bytes
+  return (ok);
+}
+
+/*
+ * ======================================================================================================================
+ * gps_wake() - 36 mA at 3.3 V during acquisition; in regular tracking it's about 28 mA
+ *
+ * If the GPS is still running (a failed gps_aquire() leaves it on), it is left alone so the acquisition
+ * in progress is kept (#110). Otherwise it is in standby and is woken with a LOW pulse on its RX.
  * =======================================================================================================================
  */
 bool gps_wake() {
-  if (gps_exists) {
-    // We don't care about state of gps_on, just do the reset and make sure it talks to us
-    gps_reset();
-    if (I2C_Device_Exist(GPS_ADDRESS)) {
-      gps_on = true;
-      Output ("GPS:ON");
-      if (myI2CGPS.begin()) {    
-        Output("GPS:WAKE OK");
-        return(true); 
-      }
-      else {
-        // We reset the gps but it did not respond to begin(), so we can not assume it is on
-        Output("GPS:WAKE ERR");
-      }
-    }
-    else {
-      gps_on = false;
-      Output ("GPS:OFF");
-    }
+  if (!gps_exists) {
+    return (false);
   }
-  return(false);
+
+  // Still running: keep the acquisition going.
+  if (gps_on && I2C_Device_Exist(GPS_ADDRESS)) {
+    Output ("GPS:ON");
+    return (true);
+  }
+
+  // In standby: wake with a pulse on RX.
+  gps_rx_pulse();
+  if (!gps_wait_present(2000)) {
+    gps_on = false;
+    Output ("GPS:WAKE NR");           // No response. The daily power-cycle reboot will recover a hung GPS.
+    return (false);
+  }
+
+  gps_on = true;                      // It answers, so it is running, even if begin() fails below
+  Output ("GPS:ON");
+  if (myI2CGPS.begin()) {
+    Output("GPS:WAKE OK");
+    return (true);
+  }
+  Output("GPS:WAKE ERR");
+  return (false);
 }
 
 /*
  * ======================================================================================================================
- * gps_sleep() - GPS_STANDBY_MODE or GPS_BACKUP_MODE
- * 
- * Caveat: I have seen the gps heartbeat led stuck on when put to sleep. Okay to ignore.
+ * gps_sleep() - GPS_STANDBY_MODE (used) or GPS_PERIODIC_MODE
+ *
+ * Standby is confirmed: in standby the GPS stops answering on I2C. If it still answers after the command
+ * (sent twice), gps_on stays true so rtc_refresh() will wake/acquire/sleep it again later.
+ *
+ * Caveat: I have seen the gps PPS led stuck on when put to sleep. Okay to ignore.
  * =======================================================================================================================
  */
 void gps_sleep(int mode) {
-  if (mode == GPS_STANDBY_MODE) {
-    // Put in standby mode - 1.0 mA
-    myI2CGPS.sendMTKpacket("$PMTK161,0*28\r\n");
-    Output ("GPS MODE:STANDBY");
-  }
-  else if (mode == GPS_BACKUP_MODE) {
-    // Put in backup mode - 18 µA
-    myI2CGPS.sendMTKpacket("$PMTK225,4*2F\r\n");
-    Output ("GPS MODE:BACKUP");
-  }
-  else {
-    // Put in periodic mode
+  if (mode == GPS_PERIODIC_MODE) {
     /*
      * PA1010D $PMTK225,2,4000,15000,24000,90000*16 Command Parameters
      * -----------------------------------------------------------
@@ -210,12 +238,26 @@ void gps_sleep(int mode) {
      * 2nd_Run_time  | 24000      | 24s extended nav (if no fix in first cycle)
      * 2nd_Sleep_time| 90000      | 90s extended sleep
      */
-    myI2CGPS.sendMTKpacket("$PMTK225,2,4000,15000,24000,90000*16\r\n");
+    gps_send("$PMTK225,2,4000,15000,24000,90000*16\r\n");
+    gps_on = false;
     Output ("GPS MODE:PERIODIC");
+    return;
   }
-  gps_on = false;
-  Output ("GPS:OFF");
-  delay(20);
+
+  // Standby - under 1.0 mA. Woken by a LOW pulse on GPS RX (gps_rx_pulse()).
+  for (int attempt = 0; attempt < 2; attempt++) {
+    if (!gps_send("$PMTK161,0*28\r\n")) {
+      Output ("GPS:STBY SEND ERR");
+    }
+    delay(200);
+    if (!I2C_Device_Exist(GPS_ADDRESS)) {
+      gps_on = false;
+      Output ("GPS MODE:STANDBY");
+      return;
+    }
+  }
+  gps_on = true;                      // Still answering, so it is running
+  Output ("GPS:STBY FAILED");
 }
 
 /* 
@@ -259,21 +301,27 @@ void gps_displayInfo()
   }
 }
 
-/* 
+/*
  *=======================================================================================================================
- * gps_keepoff() - Have seen the gps on when it should not be, check and shut off if i2c 0x10 responds
- *                 When it is truely off it will not respond to the I2C_Device_Exist() call.
+ * gps_keepoff() - The GPS answers on I2C while we think it is in standby, so it is running. Put it back to
+ *                 standby. In standby it does not answer on I2C. With D0 holding GPS RX HIGH this should be rare.
  *=======================================================================================================================
  */
 void gps_keepoff() {
-  if (gps_exists && !gps_on && I2C_Device_Exist(GPS_ADDRESS)) {
-    Output("GPS ON: KEEPOFF()");
-    if (gps_wake()) {
-       gps_aquire();  // This will validate the gps and rtc then put the gps to sleep
-    }
-    else {
-      // if we failed to begin / initialize the gps !!! Do we set gps_exists=false
-    }
+  if (gps_exists && (gps_on==false) && I2C_Device_Exist(GPS_ADDRESS)) {
+    Output("GPS KEEPOFF()");
+    gps_sleep(GPS_STANDBY_MODE);      // About 0.5 s. If it fails gps_on is set true and rtc_refresh() handles it.
+  }
+}
+
+/*
+ *=======================================================================================================================
+ * gps_Update_Check() - Called every loop() pass. Make sure a GPS we put in standby stays there.
+ *=======================================================================================================================
+ */
+void gps_Update_Check() {
+  if (gps_exists && (gps_on==false)) {
+    gps_keepoff();
   }
 }
 
@@ -281,24 +329,26 @@ void gps_keepoff() {
  *=======================================================================================================================
  * gps_aquire() - return true if aquired
  * 
+ * Assume the GPS is on and gps_wake() was called before this function.
+ * 
  * If we do not aquire gps time, we leave the gps powered on.
  * If we stop calling gps.encode(myI2CGPS.read()); then gps data becomes stale.
  *=======================================================================================================================
  */
 bool gps_aquire() {
+  static const unsigned long timeoutMs     = 30000UL;
+  static const unsigned long feedbackMs    = 1000UL;
+  static const unsigned long freshnessMs   = 2000UL;
+  static const uint8_t       GPS_MIN_SATS  = 4;
+  static const double        GPS_MAX_HDOP  = 2.5;
+
   // Do not trust GPS data from a previous acquisition.
   gps_valid = false;
 
   if (!gps_exists) {
     return false;
   }
-  Output ("GPS_AQUIRE");
-
-  // Assume the GPS is on and gps_wake() was called before this function.
-
-  const unsigned long timeoutMs = 30000UL;
-  const unsigned long feedbackMs = 1000UL;
-  const unsigned long freshnessMs = 2000UL;
+  Output ("GPS:AQUIRE");
 
   // Clear date/time update flags from a previous acquisition.
   // Reading value() clears the update flag without erasing the value.
@@ -311,13 +361,15 @@ bool gps_aquire() {
   while (millis() - acquisitionStart < timeoutMs) {
     const unsigned long currentMillis = millis();
 
-    if (SerialConsoleEnabled &&
-        (currentMillis - lastFeedback >= feedbackMs)) {
+    if (SerialConsoleEnabled && (currentMillis - lastFeedback >= feedbackMs)) {
       Serial.print(".");
       lastFeedback = currentMillis;
     }
 
     if (!myI2CGPS.available()) {
+      // Each empty available() reads 255 bytes over I2C (26 ms at 100 kHz). Pause so the bus is not
+      // held busy for the whole 30 s. The GPS sends ~500 bytes/s at 1 Hz, so this still keeps up.
+      delay(5);
       continue;
     }
 
@@ -370,8 +422,8 @@ bool gps_aquire() {
         (gps.time.hour() <= 23) &&
         (gps.time.minute() <= 59) &&
         (gps.time.second() <= 59) &&
-        (gps.satellites.value() >= 4) &&
-        (gps.hdop.hdop() < 2.5)) {
+        (gps.satellites.value() >= GPS_MIN_SATS) &&
+        (gps.hdop.hdop() < GPS_MAX_HDOP)) {
 
       gps_valid = true;
       break;
@@ -385,10 +437,16 @@ bool gps_aquire() {
 
   if (!gps_valid) {
     Output("GPS:NOT AQUIRED");
-
-    // Preserve existing behavior: leave the GPS running on failure.
-    return false;
+    return false; // Leave the GPS running on failure.
   }
+
+  // Snapshot GPS data now, before any slow work, so it all comes from one moment.
+  gps_lat  = gps.location.lat();
+  gps_lon  = gps.location.lng();
+  gps_altm = gps.altitude.meters();
+  gps_altf = gps.altitude.feet();
+  gps_sat  = gps.satellites.value();
+  gps_hdop = gps.hdop.hdop();
 
   // Update RTC_Clock as soon as possible after GPS acquisition.
   rtc.adjust(DateTime(
@@ -408,10 +466,8 @@ bool gps_aquire() {
 
   if ((now.year() >= TM_VALID_YEAR_START) &&
       (now.year() <= TM_VALID_YEAR_END) &&
-      (now.month() >= 1) &&
-      (now.month() <= 12) &&
-      (now.day() >= 1) &&
-      (now.day() <= 31)) {
+      (now.month() >= 1) && (now.month() <= 12) &&
+      (now.day() >= 1) && (now.day() <= 31)) {
 
     // Put GPS to sleep after validating the RTC.
     gps_sleep(GPS_STANDBY_MODE);
@@ -419,25 +475,15 @@ bool gps_aquire() {
     RTC_valid = true;
     Output("RTC:VALID");
 
-    // Save the GPS information.
-    gps_lat  = gps.location.lat();
-    gps_lon  = gps.location.lng();
-    gps_altm = gps.altitude.meters();
-    gps_altf = gps.altitude.feet();
-    gps_sat  = gps.satellites.value();
-    gps_hdop = gps.hdop.hdop();
-
     gps_displayInfo();
     return true;
   }
-  else {
-    RTC_valid = false;  // After Setting the RTC with GPS time, our tests show we now made it invalid.
-  }
+
+  RTC_valid = false;  // After Setting the RTC with GPS time, our tests show we now made it invalid.
+  gps_valid = false;  // Don't let callers treat a failed RTC check as success
 
   Output("RTC:CHECK FAILED");
-
-  // Preserve existing behavior: leave the GPS running on RTC failure.
-  return false;
+  return false;   // Preserve existing behavior: leave the GPS running on RTC failure.
 }
 
 /* 
@@ -447,22 +493,21 @@ bool gps_aquire() {
  */
 void gps_initialize() {
   Output("GPS:INIT");
-  pinMode(GPS_RST_PIN, OUTPUT);
-  digitalWrite(GPS_RST_PIN, HIGH);  // running state for the gps
-  delay (1000);
-  gps_reset();
+  pinMode(GPS_RX_PIN, OUTPUT);
+  digitalWrite(GPS_RX_PIN, HIGH);   // UART idle level; keeps GPS RX from floating
+  gps_rx_pulse();                     // Wakes the GPS if a soft reboot (SystemReset()) left it in standby
 
-  if (I2C_Device_Exist(GPS_ADDRESS)) {
+  if (gps_wait_present(2000)) {
     if (myI2CGPS.begin()) {
       gps_exists = true;
       Output("GPS:OK");
       gps_on = true;
       Output("GPS:ON");
-      
-      gps_aquire();
+
+      gps_aquire();                   // Puts the GPS in standby on success
     }
     else {
-      // We reset the gps but it did not respond to begin(), so we can not assume it is on
+      // The GPS answers on I2C but did not respond to begin(), so we can not assume it is on
       Output("GPS:INIT ERR");
     }
   }

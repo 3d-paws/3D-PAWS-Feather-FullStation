@@ -38,21 +38,26 @@ bool TLW_exists = false;
  */
 void tlw_obs_do(int &sidx) {
   if (TLW_exists) {
-    tlw.newReading();
-    delay(100);
-    float w = tlw.getWet();
-    float t = tlw.getTemp();
-    t = (isnan(t) || (t < QC_MIN_T)  || (t > QC_MAX_T))  ? QC_ERR_T  : t;
+    float w = -999.9;
+    float t = QC_ERR_T;
+    // newReading() waits 200ms then returns state: -1 no response, 0 sensor error, 1 ok
+    if (tlw.newReading() == 1) {
+      w = tlw.getWet();
+      t = qc_temperature(tlw.getTemp());
+    }
+    else {
+      Output ("TLW:READ ERR");
+    }
 
     strcpy (obs.sensor[sidx].id, "tlww");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) w;
-    obs.sensor[sidx++].inuse = true; 
+    OBS_Next(sidx); 
 
     strcpy (obs.sensor[sidx].id, "tlwt");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) t;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
   }
 }
 

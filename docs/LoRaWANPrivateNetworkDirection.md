@@ -1,7 +1,10 @@
 # LoRaWAN Private Network Direction
 [←Top](../README.md)<BR>
+> **Applies to:** LoRaWAN stations (`BOARD:M0 LoRaWAN`) using a private LoRaWAN network server instead of TTN.
 
-Setting up a LoRaWAN private network involves configuring LoRaWAN Gateways to forward LoRaWAN messages to a private LoRaWAN network server (also known as a LoRaWAN Network Server or LNS). This allows you to bypass public platforms like The Things Network. By self-hosting, you achieve total control over your device data, zero subscription fees, and the ability to operate entirely offline or on an isolated local network
+Setting up a LoRaWAN private network involves configuring LoRaWAN Gateways to forward LoRaWAN messages to a private LoRaWAN network server (also known as a LoRaWAN Network Server or LNS). This allows you to bypass public platforms like The Things Network. By self-hosting, you achieve total control over your device data, zero subscription fees, and the ability to operate entirely offline or on an isolated local network.
+
+Note: [Adding a Gateway to TTN](AddGatewayToTTN.md) sets up the RAK gateway as LoRa Basics Station, not the UDP packet forwarder described below. A private server can use either, as long as the server supports the one the gateway is set to.
 
 ### Top Private Server Software Options
 

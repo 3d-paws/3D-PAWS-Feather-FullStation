@@ -38,19 +38,24 @@ Adafruit_LTR390 ltr390;
 void ltr390_obs_do(int &sidx) {
   if (LTR390_exists) {
     const uint32_t uv_counts=ltr390.readUVS();
-    // No QC check. Rtn vaalue will be 0 through 1,048,575 counts
+    // Valid data is 20 bits, 0 through 1,048,575 counts.
+    // On I2C failure BusIO returns -1 (0xFFFFFFFF), report as error.
+    const bool uv_bad = (uv_counts > 0xFFFFF);
+    if (uv_bad) {
+      Output ("LTR:READ ERR");
+    }
 
     // LTR390 Count
     strcpy (obs.sensor[sidx].id, "ltruvc");
     obs.sensor[sidx].type = I_OBS;
-    obs.sensor[sidx].i_obs = uv_counts;
-    obs.sensor[sidx++].inuse = true;
+    obs.sensor[sidx].i_obs = uv_bad ? -999 : (int) uv_counts;
+    OBS_Next(sidx);
 
     // LTR390 UVI (UV Index)
     strcpy (obs.sensor[sidx].id, "ltruvi");
     obs.sensor[sidx].type = F_OBS;
-    obs.sensor[sidx].f_obs = static_cast<float>(uv_counts) / 95.83f;
-    obs.sensor[sidx++].inuse = true;
+    obs.sensor[sidx].f_obs = uv_bad ? -999.9f : static_cast<float>(uv_counts) / 95.83f;
+    OBS_Next(sidx);
   }
 }
 

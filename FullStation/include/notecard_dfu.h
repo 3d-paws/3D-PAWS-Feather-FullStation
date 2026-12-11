@@ -3,6 +3,8 @@
  *  notecard_dfu.h - Notecard Device Firmware Update Definations
  * ======================================================================================================================
  */
+#include "features.h"
+#if ENABLE_NOTECARD
 
 /*
     Open the Notehub project containing your Notecard.
@@ -64,3 +66,4 @@ bool notecard_update_ready(NCDFUI &info);
 bool notecard_update_download(SdFat &sd, NCDFUI &info);
 
 
+#endif // ENABLE_NOTECARD

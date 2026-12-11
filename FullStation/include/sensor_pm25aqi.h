@@ -35,6 +35,7 @@
  *    pm1e10
  *    pm1e25
  *    pm1e100
+ *    pm1s25
  * 
  * How the sensor works internally
  * Mainly output is the quality and number of each particles with different size per unit volume, the unit volume of 
@@ -50,6 +51,8 @@
 
 typedef struct {
   int32_t e10, e25, e100;
+  int32_t s25;                // Standard (CF=1) PM2.5
+  bool valid;                 // true if this bucket holds a good reading
 } PM25AQI_OBS;
 
 extern PM25AQI_OBS pm25aqi_1m_obs[PM25AQI_1M_BUCKETS];
@@ -57,6 +60,7 @@ extern int pm25aqi_1m_bucket;
 
 typedef struct {
   int32_t e10, e25, e100;
+  int32_t s25;                // Standard (CF=1) PM2.5
   int count=0;
   int fail_count=0;
 } PM25AQI_OBS_STR;
@@ -66,7 +70,6 @@ extern Adafruit_PM25AQI pmaq;
 extern bool PM25AQI_exists;
 
 extern int AQSWarmUpTime;
-extern int AQS_Correction;
 
 // Function prototype
 void pm25aqi_1m_clear();

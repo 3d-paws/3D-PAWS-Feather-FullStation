@@ -24,8 +24,8 @@
  *  Reserved                0-15         0x0000-0x01FF        512 bytes
  *  Directory primary       16           0x0200-0x021F         32 bytes
  *  Directory backup        17           0x0220-0x023F         32 bytes
- *  Slot 0 file data        18-71        0x0240-0x091F       1760 bytes
- *  Slot 1 file data        72-125       0x0920-0x0FFF       1760 bytes
+ *  Slot 0 file data        18-72        0x0240-0x091F       1760 bytes
+ *  Slot 1 file data        73-127       0x0920-0x0FFF       1760 bytes
  *
  *  The directory identifies which slot currently belongs to CONFIG.TXT and
  *  CONFIG.TMP. A rename changes only the directory, not the file data.

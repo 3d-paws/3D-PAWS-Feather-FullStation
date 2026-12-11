@@ -1,12 +1,36 @@
 # Compile Notes
 [←Top](../README.md)<BR>
+> **Applies to:** All boards, when building firmware. The LoRaWAN frequency section applies when `ENABLE_LORAWAN=1`.
 
 The code is provided at [Github - https://github.com/3d-paws/3D-PAWS-Feather-FullStation](https://github.com/3d-paws/3D-PAWS-Feather-FullStation)
 
-Libraries are provided and need to be copied to your Arduino's library directory.
+### Board Package and Libraries
+- In the Arduino IDE Boards Manager, install the Adafruit SAMD Boards package (Feather M0 / M4).
+- Libraries are provided in the repository's libraries/ folder and need to be copied to your Arduino's library directory.
 
-### Setting Country Frequencies
-You will need to modify library MCCI_LoRaWAN_LMIC_library/project_config/lmic_project_config.h and configure for LoRa frequency plan for the country you are deploying in. This needs to be done prior to compiling. US and EU options have be set in country specific config files. You just need to copy these files to the actual config file.
+### Prebuilt Firmware
+The Install/ folder has prebuilt firmware (FullStation_US.bin, FullStation_EU.bin, FullStation_M4.bin) and Windows install scripts (install_US.bat, install_EU.bat, install_M4.bat). See Install/README.txt. Use these if you do not need to compile.
+
+### Compile Macro Features
+In file include/features.h there is a set of macro flags that control what features are to be compiled.
+
+| Flag | Feature | Default |
+|------|---------|---------|
+| ENABLE_WIFI | WiFi (Feather M0 WiFi, ATWINC1500) | 0 |
+| ENABLE_LORAWAN | LoRaWAN (Feather M0 LoRa, RFM95) | 1 |
+| ENABLE_NOTECARD | Blues Notecard | 1 |
+| ENABLE_EPD | eInk display (EPD) | 1 |
+
+Each flag can be overridden from the build without editing features.h, for example `-DENABLE_WIFI=1`.
+
+All of these can be enabled at the same time. It will compile all the features in and the firmware will figure it out. If WiFi, LoRaWAN and Notecard are all enabled the code will not fit on the Feather M0. Best advice is to leave Notecard enabled. Notecard being an external add on, it can be used with all Feather board types.
+
+### Setting LoRaWAN Country Frequencies
+You will need to modify library MCCI_LoRaWAN_LMIC_library/project_config/lmic_project_config.h and configure for LoRa frequency plan for the country you are deploying in. This needs to be done prior to compiling.
+
+**Note:** The lmic_project_config.h shipped in the libraries/ folder is set to `CFG_eu868` (EU). Set it for your region before compiling.
+
+US and EU options have been set in country specific config files. You just need to copy these files to the actual config file.
 ```
 Compile for EU Frequencies 
 cd MCCI_LoRaWAN_LMIC_library/project_config
@@ -34,6 +58,6 @@ Below is an example of lmic_project_config.h for US Frequencies.
  ```
 
 Notes:
-- The software will determine if you are using a Adafruit Feather WiFi or LoRa board.
+- The software will determine if you are using a Adafruit Feather WiFi or LoRa board. A WiFi board is only detected when compiled with ENABLE_WIFI=1 (default is 0), and a LoRa board only when compiled with ENABLE_LORAWAN=1.
 - To put the Feather in firmware down load mode, press the button on the board twice quickly.
 - Once board is running 3D-PAWS code, there after you can place the firmware file in a file called UPDATE.BIN on the SD card. Then reboot. After update, the UPDATE.BIN will be removed from the SD card.

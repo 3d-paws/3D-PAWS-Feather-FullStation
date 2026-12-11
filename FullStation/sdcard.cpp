@@ -3,6 +3,8 @@
  * sdcard.cpp - SD Card
  * ======================================================================================================================
  */
+#include "include/features.h"
+
 #include <SdFat.h>
 
 #include "include/ssbits.h"
@@ -14,6 +16,7 @@
 #include "include/obs.h"
 #include "include/lorawan.h"        // LoRaWAN Support Functions
 #include "include/wifi.h"
+#include "include/feather.h"        // RADIO_SPI_CS
 #include "include/sdcard.h"
 
 int SD_ChipSelect = 10;                     // Adafruit Adalogger FeatherWing - PCF8523 RTC with SD
@@ -28,6 +31,8 @@ char SD_obsdir[] = "/OBS";                  // Observations stored in this direc
 bool SD_exists = false;                     // Set to true if SD card found at boot
 char SD_n2s_file[] = "N2SOBS.TXT";          // Need To Send Observation file
 uint32_t SD_n2s_max_filesz = 512 * 60 * 48; // Keep a little over 1 day. When it fills, it is deleted and we start over.
+static unsigned long n2s_500_pos = 0xFFFFFFFF;  // N2S file position of the last line that got HTTP 500. A line that
+                                                // gets 500 twice in a row is bad data and is skipped; once may be a server fault.
 char SD_cnv_file[] = "CNV.TXT";             // File used to clear NV Configuration files. File is deleted after.
 char SD_crt_file[] = "CRT.TXT";             // if file exists clear rain totals and delete file
 char SD_INFO_FILE[] = "INFO.TXT";           // Store INFO information in this file. Every INFO call will overwrite content
@@ -56,9 +61,11 @@ void SD_initialize() {
   // Block LoRA DIO interrupts
   noInterrupts(); 
 #endif 
+#if ENABLE_LORAWAN || ENABLE_WIFI
   // Disable LoRA SPI0 Chip Select pin 8 so it does not use SPI
-  pinMode(LORA_WIFI_SS, OUTPUT);
-  digitalWrite(LORA_WIFI_SS, HIGH);
+  pinMode(RADIO_SPI_CS, OUTPUT);
+  digitalWrite(RADIO_SPI_CS, HIGH);
+#endif
   
   // Array of potential SD Chip Select pins to test
   int pinsToTest[] = {SD_ADALOGGER_CS, SD_FEATHERWING_CS};
@@ -66,7 +73,7 @@ void SD_initialize() {
 
   for (int i = 0; i < 2; i++) {
     int currentPin = pinsToTest[i];
-    sprintf (Buffer32Bytes, "Checing SD on PIN[%d]", currentPin);
+    sprintf (Buffer32Bytes, "Checking SD on PIN[%d]", currentPin);
     Output (Buffer32Bytes);
 
     // Set current pin to output and pull high before checking
@@ -95,6 +102,7 @@ void SD_initialize() {
   // Handle results based on whether a pin was successfully bound
   if (!sdInitialized) {
     Output("SD:INIT ERR");
+    SystemStatusBits |= SSB_SD;  // Turn On Bit - SD missing at boot
   }
   else {
     if (!SD.exists(SD_obsdir)) {
@@ -149,9 +157,11 @@ void SD_LogObservation(char *observations) {
   // Block LoRA DIO interrupts
   noInterrupts();
 #endif
+#if ENABLE_LORAWAN || ENABLE_WIFI
   // Disable LoRA SPI0 Chip Select
-  pinMode(LORA_WIFI_SS, OUTPUT);
-  digitalWrite(LORA_WIFI_SS, HIGH);
+  pinMode(RADIO_SPI_CS, OUTPUT);
+  digitalWrite(RADIO_SPI_CS, HIGH);
+#endif
      
   fp = SD.open(SD_logfile, FILE_WRITE); 
   if (fp) {
@@ -184,29 +194,39 @@ bool SD_N2S_Delete() {
   // Block LoRA DIO / WiFi interrupts
   noInterrupts();
 #endif
+#if ENABLE_LORAWAN || ENABLE_WIFI
   // Disable LoRA / WiFi SPI0 Chip Select
-  pinMode(LORA_WIFI_SS, OUTPUT);
-  digitalWrite(LORA_WIFI_SS, HIGH);
+  pinMode(RADIO_SPI_CS, OUTPUT);
+  digitalWrite(RADIO_SPI_CS, HIGH);
+#endif
   
   if (SD_exists && SD.exists(SD_n2s_file)) {
     if (SD.remove (SD_n2s_file)) {
       SystemStatusBits &= ~SSB_N2S; // Turn Off Bit
       Output ("N2S->DEL:OK");
+      eeprom.n2sfp = 0;  // File is gone, the next N2S file starts at 0
+      n2s_500_pos = 0xFFFFFFFF;  // Positions in the old file mean nothing now
+      EEPROM_Update();
       result = true;
     }
     else {
+      // The file is still there. Keep n2sfp so lines already sent are not sent again,
+      // and save it, so a reboot does not resend them (SD_N2S_Publish() only saves it when a pass stops early).
       Output ("N2S->DEL:ERR");
       SystemStatusBits |= SSB_SD; // Turn On Bit
+      EEPROM_Update();
       result = false;
     }
   }
   else {
     Output ("N2S->DEL:NF");
+    if (SD_exists) {
+      // Card is there and has no N2S file. With no card leave n2sfp alone (see EEPROM_Validate()).
+      eeprom.n2sfp = 0;
+      EEPROM_Update();
+    }
     result = true;
   }
-
-  eeprom.n2sfp = 0;
-  EEPROM_Update();
 #if SD_MASK_INTERRUPS
   // Enable LoRA DIO / WiFi interrupts
   interrupts();  
@@ -230,9 +250,11 @@ void SD_NeedToSend_Add(char *observation) {
   // Block LoRA DIO / WiFi interrupts
   noInterrupts();
 #endif
+#if ENABLE_LORAWAN || ENABLE_WIFI
   // Disable LoRA / WiFi SPI0 Chip Select
-  pinMode(LORA_WIFI_SS, OUTPUT);
-  digitalWrite(LORA_WIFI_SS, HIGH);
+  pinMode(RADIO_SPI_CS, OUTPUT);
+  digitalWrite(RADIO_SPI_CS, HIGH);
+#endif
   
   fp = SD.open(SD_n2s_file, FILE_WRITE); // Open the file for reading and writing, starting at the end of the file.
                                          // It will be created if it doesn't already exist.
@@ -277,14 +299,16 @@ void SD_NeedToSend_Status(char *status) {
     // Block LoRA DIO / WiFi interrupts
     noInterrupts();
 #endif 
+#if ENABLE_LORAWAN || ENABLE_WIFI
     // Disable LoRA / WiFi SPI0 Chip Select
-    pinMode(LORA_WIFI_SS, OUTPUT);
-    digitalWrite(LORA_WIFI_SS, HIGH);
+    pinMode(RADIO_SPI_CS, OUTPUT);
+    digitalWrite(RADIO_SPI_CS, HIGH);
+#endif
 
     if (SD.exists(SD_n2s_file)) {
       File fp = SD.open(SD_n2s_file, FILE_WRITE);
       if (fp) {
-        sprintf (status, "%d", fp.size());
+        sprintf (status, "%lu", (unsigned long) fp.size());
         fp.close();
       }
       else {
@@ -310,24 +334,29 @@ void SD_NeedToSend_Status(char *status) {
  *=======================================================================================================================
  */
 void SD_ClearRainTotals() {
-  if (RTC_valid && SD_exists) {
-    if (SD.exists(SD_crt_file)) {
-      if (SD.remove (SD_crt_file)) {
-        Output (F("CRT:OK-CLR"));
-        uint32_t current_time = rtc_unixtime();
-        EEPROM_ClearRainTotals(current_time);
-        EEPROM_Dump();
-      }
-      else {
-        Output (F("CRT:ERR-RM"));
-      }
-    }
-    else {
-      Output (F("CRT:OK-NF"));
-    }
+  if (!SD_exists) {
+    return;                               // No card, so no CRT.TXT to act on
+  }
+  if (!SD.exists(SD_crt_file)) {
+    Output ("CRT:OK-NF");
+    return;
+  }
+  if (!RTC_valid) {
+    Output ("CRT:ERR-CLK");               // Leave CRT.TXT, the next call with a valid clock will do it
+    return;
+  }
+  if (!eeprom_exists) {
+    Output ("CRT:ERR-NOEP");              // Leave CRT.TXT on the card, no EEPROM to clear
+    return;
+  }
+  if (SD.remove (SD_crt_file)) {
+    Output ("CRT:OK-CLR");
+    uint32_t current_time = rtc_unixtime();
+    EEPROM_ClearRainTotals(current_time);
+    EEPROM_Dump();
   }
   else {
-    Output (F("CRT:ERR-CLK"));
+    Output ("CRT:ERR-RM");
   }
 }
 
@@ -343,9 +372,11 @@ void SD_UpdateInfoFile(char *info) {
     // Block LoRA DIO / WiFi interrupts
     noInterrupts(); 
 #endif 
+#if ENABLE_LORAWAN || ENABLE_WIFI
     // Disable LoRA / WiFi SPI0 Chip Select
-    pinMode(LORA_WIFI_SS, OUTPUT);
-    digitalWrite(LORA_WIFI_SS, HIGH);
+    pinMode(RADIO_SPI_CS, OUTPUT);
+    digitalWrite(RADIO_SPI_CS, HIGH);
+#endif
 
     File fp = SD.open(SD_INFO_FILE, FILE_WRITE | O_TRUNC); 
     if (fp) {
@@ -389,9 +420,11 @@ void SD_N2S_Publish() {
     // Block LoRA DIO / Wifi interrupts
     noInterrupts();
 #endif 
+#if ENABLE_LORAWAN || ENABLE_WIFI
     // Disable LoRA / Wifi SPI0 Chip Select
-    pinMode(LORA_WIFI_SS, OUTPUT);
-    digitalWrite(LORA_WIFI_SS, HIGH);
+    pinMode(RADIO_SPI_CS, OUTPUT);
+    digitalWrite(RADIO_SPI_CS, HIGH);
+#endif
   
     if (SD.exists(SD_n2s_file)) {
       Output ("N2S:Exists");
@@ -410,8 +443,9 @@ void SD_N2S_Publish() {
           // If no eeprom, then we can still use the variable and start from the start of the file and hope.
           // if we loose power before we empty the file, we will have to start all over and retransmit.
           if (eeprom.n2sfp) {
-            if (fp.size()<=eeprom.n2sfp) {
-              // Something wrong. Can not have a file position that is larger than the file
+            if (fp.size() < eeprom.n2sfp) {
+              // Something wrong. Can not have a file position that is larger than the file.
+              // Equal is OK: all lines were sent but the delete failed. Seek to the end, send nothing, delete again.
               eeprom.n2sfp = 0; 
             }
             else {
@@ -423,19 +457,25 @@ void SD_N2S_Publish() {
         
           // set timer on when we need to stop sending n2s obs
 
-          uint64_t TimeFromNow;
+          uint32_t n2s_start = millis();  // When we started sending N2S
+          uint32_t n2s_limit;             // How long (ms) we are allowed to send
+          bool send_failed = false;       // Stopped on a failed send - keep the file, retry from n2sfp next time
 
+#if ENABLE_LORAWAN
           if (LW_valid && (scv.obsi < 10)) {
             // Since we have to delay between LoRaWAN transmissions we are going to forget about
             // stopping before the next observation period and just send N2S for 5 minutes
-            TimeFromNow = millis() + (60 * 5 * 1000); // 5 minutes of sending
+            n2s_limit = 5UL * 60UL * 1000UL; // 5 minutes of sending
           }
           else {
-            TimeFromNow = time_to_next_obs() - 45000; // stop sending before next observations period
+            n2s_limit = ((uint32_t)scv.obsi * 60000UL) - 45000UL; // stop sending before next observations period
           }
+#else
+          n2s_limit = ((uint32_t)scv.obsi * 60000UL) - 45000UL; // stop sending before next observations period
+#endif // ENABLE_LORAWAN
 
           i = 0;
-          while (fp.available() && (i < MAX_MSGBUF_SIZE )) {
+          while (fp.available() && (i < MAX_OBS_SIZE)) {   // obsbuf is MAX_OBS_SIZE, not MAX_MSGBUF_SIZE
             ch = fp.read();
 
             if (ch == 0x0A) {  // newline
@@ -445,30 +485,59 @@ void SD_N2S_Publish() {
 #endif
 
               int send_result=0;
+#if ENABLE_LORAWAN
               if (LW_valid) {
-                LW_WaitOnTXRXPEND(60); // Probably not needed sind we have a 30s Wait Gap before the LoRa Send
-                                       // It returns right away if TXRXPEND has been cleared
-                send_result = (LW_Send(obsbuf)) ? 1 : 0;
-              } 
+                if (strlen(obsbuf) > (size_t) LW_PayloadMax()) {
+                  // Can never fit at this SF/region, drop it so it does not block the rest of the N2S file
+                  sprintf (Buffer32Bytes, "N2S:SKIP LEN %u", (unsigned) strlen(obsbuf));
+                  Output (Buffer32Bytes);
+                  send_result = 1;  // Treat as handled so the file position advances
+                }
+                else {
+                  LW_WaitOnTXRXPEND(60); // Probably not needed sind we have a 30s Wait Gap before the LoRa Send
+                                         // It returns right away if TXRXPEND has been cleared
+                  send_result = (LW_Send(obsbuf)) ? 1 : 0;
+                }
+              }
+#else
+              if (false) {
+              }
+#endif // ENABLE_LORAWAN
+#if ENABLE_WIFI
               else if (WiFi_valid) {
-                // WiFi_Send() returns 0=not sent, -500=ErrorCode Not Sent, 1=Sent
+                // WiFi_Send() returns 0=not sent (retry), -code=rejected by server (do not resend), 1=Sent
 
                 // Determine the type of message and which server to send to INFO or OBS
                 if (strstr(obsbuf, "\"MT\":\"INFO\"") != NULL) {
-                  send_result = WiFi_Send(obsbuf, scv.is_fqdn.c_str(), scv.is_port, scv.is_urlpath.c_str(), METHOD_POST, scv.is_apikey.c_str());
+                  // An INFO line must never hold up the obs behind it. The next INFO replaces it, and INFO.TXT
+                  // has the latest. No INFO server, or it did not answer: skip the line (handled as rejected).
+                  if (!WiFi_info_valid) {
+                    Output ("N2S:INFO NO SVR, SKIP");
+                    send_result = -1;
+                  }
+                  else {
+                    send_result = WiFi_Send(obsbuf, scv.is_fqdn.c_str(), scv.is_port, scv.is_urlpath.c_str(), METHOD_POST, scv.is_apikey.c_str());
+                    if (send_result == 0) {
+                      Output ("N2S:INFO NOT SENT, SKIP");
+                      send_result = -1;
+                    }
+                  }
                 }
                 else {
                   send_result = WiFi_Send(obsbuf, scv.ls_fqdn.c_str(), scv.ls_port, scv.ls_urlpath.c_str(), METHOD_GET, scv.ls_apikey.c_str());
                 }              
               }
+#endif  // ENABLE_WIFI
 
 #if SD_MASK_INTERRUPS
               // Block LoRA DIO / Wifi interrupts
               noInterrupts();
 #endif
+#if ENABLE_LORAWAN || ENABLE_WIFI
               // Disable LoRA / Wifi SPI0 Chip Select
-              pinMode(LORA_WIFI_SS, OUTPUT);
-              digitalWrite(LORA_WIFI_SS, HIGH);
+              pinMode(RADIO_SPI_CS, OUTPUT);
+              digitalWrite(RADIO_SPI_CS, HIGH);
+#endif
 
               if (send_result == 1) { 
                 sprintf (Buffer32Bytes, "N2S[%d]->PUB:OK", sent++);
@@ -488,16 +557,26 @@ void SD_N2S_Publish() {
                 sprintf (Buffer32Bytes, "N2S[%d] Continue", sent);
                 Output (Buffer32Bytes); 
 
-                if(millis() > TimeFromNow) {
+                if ((uint32_t)(millis() - n2s_start) > n2s_limit) {
                   // need to break out so new obs can be made
                   Output ("N2S->TIME2EXIT");
                   break;                
                 }
               }
-            
-              else if (send_result == -500) { // HTTP/1.1 500 Internal Server Error (Applies to WiFi Only)
+
+              else if ((send_result == -500) && (eeprom.n2sfp != n2s_500_pos)) {
+                // First 500 on this line: may be a server fault, not bad data. Stop and retry it next pass
+                // (which only runs after a live obs succeeds). If it gets 500 again it is skipped below.
+                n2s_500_pos = eeprom.n2sfp;            // n2sfp is the start of this line
+                sprintf (Buffer32Bytes, "N2S[%d]->500 RETRY", sent);
+                Output (Buffer32Bytes);
+                send_failed = true;
+                break;
+              }
+
+              else if (send_result < 0) { // Server rejected this data, e.g. HTTP 400 or 500 (Applies to WiFi Only)
                 // Suspect we have a bad N2S observation that webserver does not like, move past it.
-                sprintf (Buffer32Bytes, "N2S[%d]->ERR:500", sent++);
+                sprintf (Buffer32Bytes, "N2S[%d]->ERR:%d", sent++, -send_result);
                 Output (Buffer32Bytes);
                 Serial_writeln (obsbuf);
 
@@ -507,11 +586,14 @@ void SD_N2S_Publish() {
                 // file position is at the start of the next observation or at eof
                 // eeprom might not exist, but we can still use the variable to store our offset in.
                 eeprom.n2sfp = fp.position();
-              
+
+                BackGroundWork(); // HeartBeat and wind reading, same as the OK path. A server that rejects
+                                  // quickly never waits in WiFi_Send(), so without this the WatchDog can fire.
+
                 sprintf (Buffer32Bytes, "N2S[%d] Continue", sent);
                 Output (Buffer32Bytes); 
 
-                if(millis() > TimeFromNow) {
+                if ((uint32_t)(millis() - n2s_start) > n2s_limit) {
                   // need to break out so new obs can be made
                   Output ("N2S->TIME2EXIT");
                   break;                
@@ -521,6 +603,8 @@ void SD_N2S_Publish() {
                 sprintf (Buffer32Bytes, "N2S[%d]->PUB:ERR", sent);
                 Output (Buffer32Bytes);
                 // On transmit failure, stop processing file.
+                // n2sfp still points at the start of this line, so it is retried next time.
+                send_failed = true;
                 break;
               }
             
@@ -534,8 +618,8 @@ void SD_N2S_Publish() {
               obsbuf[i++] = ch;
             }
 
-            // Check for Buffer OverRun
-            if (i >= MAX_MSGBUF_SIZE) {
+            // Check for Buffer OverRun - leave room in obsbuf for the terminator written on CR
+            if (i >= MAX_OBS_SIZE) {
               sprintf (Buffer32Bytes, "N2S[%d]->BOR:ERR", sent);
               Output (Buffer32Bytes);
               fp.close();
@@ -548,8 +632,8 @@ void SD_N2S_Publish() {
             }
           } // end while 
 
-          if (fp.available() <= 20) {
-            // If at EOF or some invalid amount left then delete the file
+          if (!send_failed && (fp.available() <= 20)) {
+            // Everything was sent (at EOF or some invalid amount left) - delete the file
             fp.close();
 #if SD_MASK_INTERRUPS
             // Enable LoRA DIO / WiFi interrupts
@@ -558,10 +642,9 @@ void SD_N2S_Publish() {
             SD_N2S_Delete();
           }
           else {
-            // At this point we sent 0 or more observations but there was a problem.
-            // eeprom.n2sfp was maintained in the above read loop. So we will close the
-            // file and next time this function is called we will seek to eeprom.n2sfp
-            // and start processing from there forward. 
+            // We sent 0 or more observations, then a send failed or we ran out of time.
+            // eeprom.n2sfp was maintained in the above read loop and points at the first unsent line.
+            // Next time this function is called we will seek to eeprom.n2sfp and start from there.
             fp.close();
 #if SD_MASK_INTERRUPS          
             // Enable LoRA DIO / WiFi interrupts

@@ -42,6 +42,7 @@ WIND_STR wind;
 bool      AS5600_exists     = true;
 int       AS5600_ADR        = 0x36;
 const int AS5600_raw_ang_hi = 0x0c;
+const int AS5600_status     = 0x0b;   // STATUS: bit5 MD magnet detected, bit4 ML too weak, bit3 MH too strong
 const int AS5600_raw_ang_lo = 0x0d;
 
 /*
@@ -52,15 +53,13 @@ const int AS5600_raw_ang_lo = 0x0d;
 float ws_calibration = 2.64;       // From wind tunnel testing
 float ws_radius = 0.079;           // In meters
 
-bool ws_refresh = false;           // Set to true when we have delayed too long sending observations
-
 /*
  * ======================================================================================================================
  *  Optipolar Hall Effect Sensor SS451A - Interrupt 1 - Anemometer
  * ======================================================================================================================
  */
 volatile unsigned int anemometer_interrupt_count=0;
-uint64_t anemometer_interrupt_stime;
+unsigned long anemometer_interrupt_stime;
 
 /*
  * ======================================================================================================================
@@ -87,8 +86,8 @@ void anemometer_interrupt_handler()
  * speed in m/s =  (   ( (interrupts/2) * (2 * 3.14159 * 0.079) )  / (time_period in ms / 1000)  )  * 2.64
  *=======================================================================================================================
  */
-float Wind_SampleSpeed() {
-  unsigned long time_ms, delta_ms, count;
+float Wind_SampleSpeed(unsigned long &delta_ms) {   // delta_ms returns the length of this sample in ms
+  unsigned long time_ms, count;
   float wind_speed;
 
   noInterrupts();
@@ -116,54 +115,69 @@ float Wind_SampleSpeed() {
 /* 
  *=======================================================================================================================
  * Wind_SampleDirection() -- Talk i2c to the AS5600 sensor and get direction
+ *                           STATUS 0x0B, RAW ANGLE 0x0C (bits 11:8) and 0x0D (bits 7:0) are read in one
+ *                           transaction so they are from the same sample.
+ *
+ * The AS5600 measures the magnetic field itself and reports in STATUS (0x0B) whether a magnet is present:
+ *   bit 5  MD  1 = magnet detected, 0 = no magnet
+ *   bit 4  ML  magnet too weak (too far away)
+ *   bit 3  MH  magnet too strong (too close)
+ *
+ * When MD is 0 there is no field to measure. The chip still answers on I2C and still fills in RAW ANGLE,
+ * but that number is noise, so the reading is bad. We return -1, which the wind code already treats as a
+ * bad sample (wd / wgd report -999 instead of a random direction).
+ *
+ * ML and MH are not rejected. They mean the magnet is mispositioned, but the chip's automatic gain usually
+ * still gives a usable angle.
  *=======================================================================================================================
  */
 int Wind_SampleDirection() {
-  int degree;
-  
-  // Read Raw Angle Low Byte
+  static bool magnet_ok = true;        // Only print the magnet message when the state changes
+
+  // Point at STATUS; the AS5600 auto-increments to RAW ANGLE high then low byte
   Wire.beginTransmission(AS5600_ADR);
-  Wire.write(AS5600_raw_ang_lo);
+  Wire.write(AS5600_status);
   if (Wire.endTransmission()) {
     if (AS5600_exists) {
-      Output ("WD Offline_L");
+      Output ("WD Offline");
     }
     AS5600_exists = false;
+    return (-1);
   }
-  else if (Wire.requestFrom(AS5600_ADR, 1)) {
-    int AS5600_lo_raw = Wire.read();
-  
-    // Read Raw Angle High Byte
-    Wire.beginTransmission(AS5600_ADR);
-    Wire.write(AS5600_raw_ang_hi);
-    if (Wire.endTransmission()) {
-      if (AS5600_exists) {
-        Output ("WD Offline_H");
-      }
-      AS5600_exists = false;
-    }
-    else if (Wire.requestFrom(AS5600_ADR, 1)) {
-      word AS5600_hi_raw = Wire.read();
-      
-      if (!AS5600_exists) {
-        Output ("WD Online");
-      }
-      AS5600_exists = true;           // We made it 
 
-      AS5600_hi_raw = AS5600_hi_raw << 8; //shift raw angle hi 8 left
-      AS5600_hi_raw = AS5600_hi_raw | AS5600_lo_raw; //AND high and low raw angle value
-
-      // Do data integ check
-      degree = (int) AS5600_hi_raw * 0.0879;
-      if ((degree >=0) && (degree <= 360)) {
-        return (degree);
-      }
-      else {
-        return (-1);
-      }
-    }
+  if (Wire.requestFrom(AS5600_ADR, 3) != 3) {
+    return (-1);                       // Short read - skip this sample
   }
-  return (-1); // Not the best value to return 
+
+  uint8_t status = Wire.read();
+  uint8_t hi = Wire.read();
+  uint8_t lo = Wire.read();
+
+  if (!AS5600_exists) {
+    Output ("WD Online");
+  }
+  AS5600_exists = true;                // We made it
+
+  if (!(status & 0x20)) {              // MD=0 - no magnet, angle is noise
+    if (magnet_ok) {
+      Output ("WD NO MAGNET");
+      magnet_ok = false;
+    }
+    return (-1);
+  }
+  if (!magnet_ok) {
+    Output ("WD MAGNET OK");
+    magnet_ok = true;
+  }
+
+  uint16_t raw = ((uint16_t)(hi & 0x0F) << 8) | lo;   // 12 bits, 0-4095
+
+  // 4096 counts per revolution -> 0.0879 deg per count, 0-359
+  int degree = (int) (raw * 0.0879);
+  if ((degree >= 0) && (degree <= 360)) {
+    return (degree);
+  }
+  return (-1);
 }
 
 /* 
@@ -197,14 +211,18 @@ int Wind_DirectionVector() {
     }
     r = (d * 71) / 4068.0;
     
-    // North South Direction 
-    NS_vector_sum += cos(r) * s;
-    EW_vector_sum += sin(r) * s;
+    // North South Direction
+    // Weight by speed and up to 1 s of sample time. A long (blocked loop) sample has a true average
+    // speed, but only one direction reading taken at its end, so it counts as one reading, not the whole gap.
+    uint32_t wms = (wind.bucket[i].ms > 1000UL) ? 1000UL : wind.bucket[i].ms;
+    NS_vector_sum += cos(r) * s * wms;
+    EW_vector_sum += sin(r) * s * wms;
   }
-  rtod = (atan2(EW_vector_sum, NS_vector_sum)*4068.0)/71.0;
-  if (rtod<0) {
-    rtod = 360 + rtod;
+  double deg = atan2(EW_vector_sum, NS_vector_sum) * 4068.0 / 71.0;   // -180..180
+  if (deg < 0) {
+    deg += 360.0;                                                     // 0..360
   }
+  rtod = ((int) lround(deg)) % 360;                                   // round, and 359.6 -> 360 -> 0
 
   // If all the winds speeds are 0 then we return current wind direction or 0 on failure of that.
   if (ws_zero) {
@@ -217,16 +235,20 @@ int Wind_DirectionVector() {
 
 /* 
  *=======================================================================================================================
- * Wind_SpeedAverage()
+ * Wind_SpeedAverage() - Time weighted average of the samples (total distance / total time).
+ *   Samples are normally 1s, but when the main loop is blocked (sending an observation, network waits)
+ *   the next sample covers the whole gap. Weighting by ms counts that sample for the time it covers.
+ *   With every sample ~1000 ms the result is the same as a plain average.
  *=======================================================================================================================
  */
 float Wind_SpeedAverage() {
-  float wind_speed = 0.0;
+  double sum = 0.0;
+  double ms  = 0.0;
   for (int i=0; i<WIND_READINGS; i++) {
-    // sum wind speeds for later average
-    wind_speed += wind.bucket[i].speed;
+    sum += (double) wind.bucket[i].speed * wind.bucket[i].ms;
+    ms  += wind.bucket[i].ms;
   }
-  return( wind_speed / (float) WIND_READINGS);
+  return ((ms > 0.0) ? (float)(sum / ms) : 0.0f);
 }
 
 /* 
@@ -317,10 +339,11 @@ void Wind_GustUpdate() {
     bucket = (++bucket) % WIND_READINGS;
   }
 
-  rtod = (atan2(EW_vector_sum, NS_vector_sum)*4068.0)/71.0;
-  if (rtod<0) {
-    rtod = 360 + rtod;
+  double deg = atan2(EW_vector_sum, NS_vector_sum) * 4068.0 / 71.0;   // -180..180
+  if (deg < 0) {
+    deg += 360.0;                                                     // 0..360
   }
+  rtod = ((int) lround(deg)) % 360;                                   // round, and 359.6 -> 360 -> 0
 
   // If all the winds speeds are 0 or we has a -1 direction then set -1 dor direction.
   if (ws_zero) {
@@ -337,8 +360,10 @@ void Wind_GustUpdate() {
  * ======================================================================================================================
  */
 void Wind_TakeReading() {
+  unsigned long delta_ms;
   wind.bucket[wind.bucket_idx].direction = (int) Wind_SampleDirection();
-  wind.bucket[wind.bucket_idx].speed = Wind_SampleSpeed();
+  wind.bucket[wind.bucket_idx].speed = Wind_SampleSpeed(delta_ms);
+  wind.bucket[wind.bucket_idx].ms = delta_ms;
   wind.bucket_idx = (++wind.bucket_idx) % WIND_READINGS; // Advance bucket index for next reading
 }
 
@@ -354,35 +379,35 @@ void Wind_obs_do(int &sidx) {
 
     // Wind Speed
     ws = Wind_SpeedAverage();
-    ws = (isnan(ws) || (ws < QC_MIN_WS) || (ws > QC_MAX_WS)) ? QC_ERR_WS : ws;
+    ws = qc_windspeed(ws);
     strcpy (obs.sensor[sidx].id, "ws");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = ws;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
 
     // Wind Direction
     wd = Wind_DirectionVector();
-    wd = (isnan(wd) || (wd < QC_MIN_WD) || (wd > QC_MAX_WD)) ? QC_ERR_WD : wd;
+    wd = qc_winddirection(wd);
     strcpy (obs.sensor[sidx].id, "wd");
     obs.sensor[sidx].type = I_OBS;
-    obs.sensor[sidx].i_obs = Wind_DirectionVector();
-    obs.sensor[sidx++].inuse = true;
+    obs.sensor[sidx].i_obs = wd;
+    OBS_Next(sidx);
 
     // Wind Gust
     ws = Wind_Gust();
-    ws = (isnan(ws) || (ws < QC_MIN_WS) || (ws > QC_MAX_WS)) ? QC_ERR_WS : ws;
+    ws = qc_windspeed(ws);
     strcpy (obs.sensor[sidx].id, "wg");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = ws;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
 
     // Wind Gust Direction (Global)
     wd = Wind_GustDirection();
-    wd = (isnan(wd) || (wd < QC_MIN_WD) || (wd > QC_MAX_WD)) ? QC_ERR_WD : wd;
+    wd = qc_winddirection(wd);
     strcpy (obs.sensor[sidx].id, "wgd");
     obs.sensor[sidx].type = I_OBS;
     obs.sensor[sidx].i_obs = wd;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
   }
 }
 
@@ -409,7 +434,7 @@ void Wind_info(char *rest, int size, const char *&comma) {
   }
 
   // can we add with out over flowing?
-  if ((used + strlen(Buffer32Bytes)) < size) {
+  if ((used + strlen(comma) + strlen(Buffer32Bytes)) < size) {   // comma + text + NUL must fit
     sprintf(rest + used, "%s%s", comma, Buffer32Bytes);
     comma = ",";
   }
@@ -470,7 +495,6 @@ void Wind_Distance_Air_Initialize() {
 
   if (AS5600_exists) {
     Wind_TakeReading();
-    ws_refresh = false; // Set to false since we have just initialized wind speed data.
 
     float ws = Wind_SpeedAverage();
     sprintf (Buffer32Bytes, "WS:%.2f WD:%d", ws, Wind_DirectionVector());
@@ -478,6 +502,9 @@ void Wind_Distance_Air_Initialize() {
   }
   
   if (PM25AQI_exists) {
+    if (!scv.aqs) {
+      pm25aqi_Produce_1m_Average();   // Boot loop above filled the 60 buckets
+    }
     sprintf (Buffer32Bytes, "pm1e10:%d", pm25aqi_obs.e10);
     Output (Buffer32Bytes);
     
@@ -486,10 +513,13 @@ void Wind_Distance_Air_Initialize() {
     
     sprintf (Buffer32Bytes, "pm1e100:%d", pm25aqi_obs.e100);
     Output (Buffer32Bytes);
+
+    sprintf (Buffer32Bytes, "pm1s25:%d", pm25aqi_obs.s25);
+    Output (Buffer32Bytes);
   }
 
   if ((nv_op1_state() == OP1_STATE_DIST_5M) || (nv_op1_state() == OP1_STATE_DIST_10M)) {
-    sprintf (Buffer32Bytes, "DS:%d", DS_Median());
+    sprintf (Buffer32Bytes, "DS:%.1f", DS_Median());
     Output (Buffer32Bytes);
   }
 }

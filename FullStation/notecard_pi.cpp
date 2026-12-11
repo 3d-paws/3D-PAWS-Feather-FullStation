@@ -3,6 +3,8 @@
  *  notecard_pi.cpp - Notecard Power Information Functions
  * ======================================================================================================================
  */
+#include "include/features.h"
+#if ENABLE_NOTECARD
 
 #include "include/support.h"
 #include "include/output.h"
@@ -169,12 +171,9 @@ bool notecard_pi_voltage() {
   J *rsp = notecard.requestAndResponseWithRetry(req, scv.nc_rr);
 
   if (rsp == NULL) {
-    notecard_exists = false;
     Output("NC:PIV REQ ERR");
     return(false);
   }
-
-  notecard_exists = true;
 
   const char *err = JGetString(rsp, "err");
   if (err != NULL && err[0] != '\0') {
@@ -249,12 +248,9 @@ bool notecard_pi_carrier() {
   J *rsp = notecard.requestAndResponseWithRetry(req, scv.nc_rr);
 
   if (rsp == NULL) {
-    notecard_exists = false;
     Output("NC:PIC READ ERR");
     return(false);
   }
-
-  notecard_exists = true;
 
   const char *err = JGetString(rsp, "err");
   if (err != NULL && err[0] != '\0') {
@@ -342,12 +338,9 @@ bool notecard_temperature() {
   J *rsp = notecard.requestAndResponseWithRetry(req, scv.nc_rr);
 
   if (rsp == NULL) {
-    notecard_exists = false;
     Output("NC:PIT REQ ERR");
     return(false);
   }
-
-  notecard_exists = true;
 
   const char *err = JGetString(rsp, "err");
   if (err != NULL && err[0] != '\0') {
@@ -396,4 +389,6 @@ bool notecard_pi_get() {
 
   return(complete);
 }
+
+#endif // ENABLE_NOTECARD
 

@@ -3,6 +3,8 @@
  *  notecard.h - Notecard Definations
  * ======================================================================================================================
  */
+#include "features.h"
+#if ENABLE_NOTECARD
 
 /*
 Notehub Webside https://notehub.io
@@ -131,7 +133,9 @@ bool notecard_hubsync_status();
 bool notecard_wireless_status();
 bool notecard_wifi_status();
 void notecard_initialize();
+bool notecard_hub_set();
 bool notecard_rtc_sync();
 void notecard_qtt_obs(char *obs);
 void notecard_qtt_info(char *info);
 
+#endif // ENABLE_NOTECARD

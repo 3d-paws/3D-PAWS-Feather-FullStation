@@ -53,9 +53,9 @@ void mcp_obs_do(int &sidx) {
     strcpy (obs.sensor[sidx].id, "mt1");
     obs.sensor[sidx].type = F_OBS;
     t = mcp1.readTempC();
-    t = (isnan(t) || (t < QC_MIN_T)  || (t > QC_MAX_T))  ? QC_ERR_T  : t;
+    t = qc_temperature(t);
     obs.sensor[sidx].f_obs = t;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
   }
 
   if (MCP_2_exists) {
@@ -65,9 +65,9 @@ void mcp_obs_do(int &sidx) {
     strcpy (obs.sensor[sidx].id, "mt2");
     obs.sensor[sidx].type = F_OBS;
     t = mcp2.readTempC();
-    t = (isnan(t) || (t < QC_MIN_T)  || (t > QC_MAX_T))  ? QC_ERR_T  : t;
+    t = qc_temperature(t);
     obs.sensor[sidx].f_obs = t;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
   }
 
   if (MCP_3_exists) { // globe temperature 1
@@ -77,9 +77,9 @@ void mcp_obs_do(int &sidx) {
     strcpy (obs.sensor[sidx].id, "gt1");
     obs.sensor[sidx].type = F_OBS;
     t = mcp3.readTempC();
-    t = (isnan(t) || (t < QC_MIN_T)  || (t > QC_MAX_T))  ? QC_ERR_T  : t;
+    t = qc_globetemp(t);
     obs.sensor[sidx].f_obs = t;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
 
     mcp3_temp = t; // globe temperature
   }
@@ -91,9 +91,9 @@ void mcp_obs_do(int &sidx) {
     strcpy (obs.sensor[sidx].id, "gt2");
     obs.sensor[sidx].type = F_OBS;
     t = mcp4.readTempC();
-    t = (isnan(t) || (t < QC_MIN_T)  || (t > QC_MAX_T))  ? QC_ERR_T  : t;
+    t = qc_globetemp(t);
     obs.sensor[sidx].f_obs = t;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
   }
 }
 

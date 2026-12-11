@@ -94,20 +94,30 @@ void bmp1_read(float &p, float &t) {
   if (BMP_1_exists) {
     switch (BMP_1_type) {
       case BMP_TYPE_BMP390 :
-        p = bmp31.readPressure() / 100.0F;
-        t = bmp31.readTemperature();
-        break; 
+        // readPressure()/readTemperature() return the last good value when the read fails.
+        // Call performReading() once and check it.
+        if (!bmp31.performReading()) {
+          Output ("BMP1:READ ERR");
+          return;                                  // p and t stay -999.9
+        }
+        p = (float)(bmp31.pressure / 100.0);       // Pa -> hPa
+        t = (float)bmp31.temperature;
+        break;
       case BMP_TYPE_BMP581 :
-        t = bmp51.readTemperature();
-        p = bmp51.readPressure();
-        break;  
+        if (!bmp51.performReading()) {
+          Output ("BMP1:READ ERR");
+          return;                                  // p and t stay -999.9
+        }
+        p = bmp51.pressure;                        // Library already converts to hPa
+        t = bmp51.temperature;
+        break;
       default: // WTF
         Output ("bmp1_read (WTF)");
         return;
         break;
     }
-    p = (isnan(p) || (p < QC_MIN_P)  || (p > QC_MAX_P))  ? QC_ERR_P  : p;
-    t = (isnan(t) || (t < QC_MIN_T)  || (t > QC_MAX_T))  ? QC_ERR_T  : t;
+    p = qc_pressure(p);
+    t = qc_temperature(t);
   }
 }
 
@@ -124,20 +134,30 @@ void bmp2_read(float &p, float &t) {
   if (BMP_2_exists) {
     switch (BMP_2_type) {
       case BMP_TYPE_BMP390 :
-        p = bmp32.readPressure() / 100.0F;
-        t = bmp32.readTemperature();
+        // readPressure()/readTemperature() return the last good value when the read fails.
+        // Call performReading() once and check it.
+        if (!bmp32.performReading()) {
+          Output ("BMP2:READ ERR");
+          return;                                  // p and t stay -999.9
+        }
+        p = (float)(bmp32.pressure / 100.0);       // Pa -> hPa
+        t = (float)bmp32.temperature;
         break;
       case BMP_TYPE_BMP581 :
-        t = bmp52.readTemperature();
-        p = bmp52.readPressure();
-        break;   
+        if (!bmp52.performReading()) {
+          Output ("BMP2:READ ERR");
+          return;                                  // p and t stay -999.9
+        }
+        p = bmp52.pressure;                        // Library already converts to hPa
+        t = bmp52.temperature;
+        break;
       default: // WTF
         Output ("bmp2_read (WTF)");
         return;
         break;
     }
-    p = (isnan(p) || (p < QC_MIN_P)  || (p > QC_MAX_P))  ? QC_ERR_P  : p;
-    t = (isnan(t) || (t < QC_MIN_T)  || (t > QC_MAX_T))  ? QC_ERR_T  : t;
+    p = qc_pressure(p);
+    t = qc_temperature(t);
   }
 }
 
@@ -156,13 +176,13 @@ void bmp_obs_do(int &sidx) {
     strcpy (obs.sensor[sidx].id, "bt1");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) t;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
 
     // Pressure 
     strcpy (obs.sensor[sidx].id, "bp1");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) p;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
 
     bmp_1_pressure = p; // Save for use in mslp calc
   }
@@ -175,13 +195,13 @@ void bmp_obs_do(int &sidx) {
     strcpy (obs.sensor[sidx].id, "bt2");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) t;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
 
     // Pressure 
     strcpy (obs.sensor[sidx].id, "bp2");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) p;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
   }
 }
 
@@ -278,7 +298,7 @@ void bmp_initialize() {
     }
   }
   else if (bmp581_probe(BMP581_ADDR_2)) {
-    if (!bmp52.begin(BMP581_ADDR_1, &Wire)) { 
+    if (!bmp52.begin(BMP581_ADDR_2, &Wire)) { 
       Output ("BMP2 BMP581 ERR");
       BMP_2_exists = false;
     }

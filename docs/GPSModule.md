@@ -1,11 +1,31 @@
 # GPS Module
 [←Top](../README.md)<BR>
-A GPS module can be added but not necessary. If partnered with a Feather M0 LoRa board, The GPS will be used to set the RTC clock at power on. Which means you do not need to enter a date and time on the the serial console to set the RTC. The GPS can be partnered with the Fether M0 WiFi also. The WiFi will first try to get Time from the Network. If that fails, it then will try the GPS.
+> **Applies to:** All boards with the optional PA1010D GPS module (I2C `0x10`).
 
-Every 4 hours from power on, the RTC clock is updated. That is, if a valid time souce like GPS is available. 
+A GPS module can be added but is not necessary. On every board, if a GPS is found at power on it is used to set the RTC clock. Which means you do not need to enter a date and time on the serial console to set the RTC.
+
+When the clock is refreshed, the network is tried before the GPS:
+- Notecard boards: time is first requested from the Notecard. If that fails, the GPS is tried.
+- Feather M0 WiFi: time is first requested from the network time server. If that fails, the GPS is tried.
+- Feather M0 LoRa and logger-only boards: the GPS is the only time source.
+
+After a successful update the RTC clock is refreshed again in 4 hours. If the update fails, it is tried again in 5 minutes.
 
 Use the below GPS module
 - [Adafruit Mini GPS PA1010D - UART and I2C - STEMMA QT](https://www.adafruit.com/product/4415)
 
+## Time Fix
+Each time fix waits up to 30 seconds for the GPS. A fix is accepted only when it has:
+- At least 4 satellites.
+- HDOP less than 2.5.
+- A year from 2026 through 2035, and a valid date and time.
+
+On success the RTC is set (`GPS:AQUIRED`, `GPS->RTC Set`) and the GPS is put in standby. The latitude, longitude, altitude and satellite count from the fix are reported in the station's INFO message.
+
+If no fix is obtained (`GPS:NOT AQUIRED`), the GPS is left running and the fix is tried again at the next refresh, 5 minutes later. If the time was obtained from the network instead, a GPS left running is given one more fix attempt and then put in standby either way.
+
 ## Wiring
-The GPS module connects to the i2c bus. A command will put the GPS to sleep. A pulse to the GPS's Reset  pin is required to wake the GPS up.  Connect the GPS Reset pin to the Feather D5 pin.
+The GPS module connects to the i2c bus at address `0x10`. After each time fix a command puts the GPS in standby (under 1 mA instead of about 38 mA). In standby the GPS does not answer on i2c, so it is woken by a LOW pulse on its RX pin. If a GPS that should be in standby answers on i2c, it is put back in standby (`GPS KEEPOFF()`).
+- Connect the GPS **RX** pin (not the WAKE pin) to the Feather D0 pin (`GPS_RX_PIN`). D0 is held HIGH, which also keeps RX from floating and waking the GPS by itself.
+- Leave the GPS RST pin unconnected. A GPS that stops responding is recovered by the daily reboot, which power-cycles the station.
+- Do not use the GPS backup mode: it can not be woken this way.

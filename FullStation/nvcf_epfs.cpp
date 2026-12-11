@@ -767,9 +767,12 @@ int epfs_Sync(int fd) {
   }
 
   if (epfs_state.lengthDirty) {
+    EPFS_Directory saved = epfs_state.directory;   // Restore if the EEPROM write fails
+
     *epfs_EntryLength(epfs_state.openEntry) = epfs_state.fileLength;
 
     if (!epfs_SaveDirectory()) {
+      epfs_state.directory = saved;                 // RAM must match EEPROM; lengthDirty stays true
       return -1;
     }
 
@@ -829,12 +832,15 @@ int epfs_Rename(const char *from, const char *to) {
     return epfs_Error(EPFS_ENOENT);
   }
 
+  EPFS_Directory saved = epfs_state.directory;     // Restore if the EEPROM write fails
+
   epfs_state.directory.txtSlot = epfs_state.directory.tmpSlot;
   epfs_state.directory.txtLength = epfs_state.directory.tmpLength;
   epfs_state.directory.tmpSlot = EPFS_SLOT_EMPTY;
   epfs_state.directory.tmpLength = 0;
 
   if (!epfs_SaveDirectory()) {
+    epfs_state.directory = saved;                   // Old CONFIG.TXT stays live in RAM and EEPROM
     return -1;
   }
 
@@ -867,10 +873,13 @@ int epfs_Unlink(const char *name) {
     return epfs_Error(EPFS_ENOENT);
   }
 
+  EPFS_Directory saved = epfs_state.directory;     // Restore if the EEPROM write fails
+
   *epfs_EntrySlot(entry) = EPFS_SLOT_EMPTY;
   *epfs_EntryLength(entry) = 0;
 
   if (!epfs_SaveDirectory()) {
+    epfs_state.directory = saved;
     return -1;
   }
 

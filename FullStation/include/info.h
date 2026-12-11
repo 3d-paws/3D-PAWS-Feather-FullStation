@@ -10,5 +10,5 @@
 #define INFO_LW_WAIT_BUF_CLR    60              // Seconds
 
 // Function prototypes
-void INFO_Initialize();
 void INFO_Do();
+void INFO_Check();

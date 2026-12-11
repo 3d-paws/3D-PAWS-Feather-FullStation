@@ -3,9 +3,8 @@
  *  info_notecard.cpp - Station Information notecard support Functions
  * ======================================================================================================================
  */
-//#include <Arduino.h>
-//#include <SdFat.h>
-//#include <RTClib.h>
+#include "include/features.h"
+#if ENABLE_NOTECARD
 
 #include "include/ssbits.h"
 #include "include/eeprom.h"
@@ -55,11 +54,11 @@
  * =======================================================================================================================
  */
 void INFO_TT_NoteCard() {
-  char msg[1024];   // Holds JSON information 
+  char msg[INFO_MSG_SIZE];   // Holds JSON information 
   const char *comma = "";
   float vbat;
 
-  memset(msg, 0, 1024);
+  memset(msg, 0, sizeof(msg));
 
   rtc_timestamp();
   
@@ -67,135 +66,149 @@ void INFO_TT_NoteCard() {
 
   sprintf (msg, "{\"MT\":\"INFO\""); // Message Type -> INFO
 
-  sprintf (msg+strlen(msg), ",\"at\":\"%s\",\"devid\":\"%s\",\"board\":\"%s\"", // Adafruit Feather M0 WiFi
-    timestamp, DeviceID, board_config_tag[board_config]);
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), ",\"at\":\"%s\",\"devid\":\"%s\",\"board\":\"%s\",\"ver\":\"%s\"", // Adafruit Feather M0 WiFi
+    timestamp, DeviceID, board_config_tag[board_config], versioninfo);
 
-  sprintf (msg+strlen(msg), ",\"ver\":\"%s\",\"lwr\":\"%s\",\"bv\":%.2f,\"hth\":%d,\"elev\":%d,\"rtro\":\"%d:%d\"",
-    versioninfo, 
-    LW_Region(), // LW Region: EU868 US915 ... Good to know what Region we are compiled for.
+#if ENABLE_LORAWAN
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), ",\"lwr\":\"%s\"", LW_Region()); // LW Region: EU868 US915 ...
+                                                            // Even though we running logger board. Good to know what Region we are compiled for.
+#endif // ENABLE_LORAWAN
+
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), ",\"bv\":%.2f,\"hth\":%lu,\"elev\":%d,\"rtro\":\"%d:%d\"",
     vbat, SystemStatusBits, scv.elevation, scv.rtro_hour, scv.rtro_minute);
 
   // obs_period (1,5,6,10,15,20,30), 1 minute observation period is the default
   // daily_reboot Number of hours between daily reboots, A value of 0 disables this feature
-  sprintf (msg+strlen(msg), ",\"obsi\":\"%dm\",\"t2nt\":\"%ds\",\"drbt\":\"%dm\"",
-    scv.obsi, (int)((millis()-time_to_next_obs())/1000), scv.daily_reboot);
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), ",\"obsi\":\"%dm\",\"t2nt\":\"%ds\",\"drbt\":\"%dh\",\"qc\":%d",
+    scv.obsi, (int)((int32_t)(Time_of_next_obs - millis()) / 1000), scv.daily_reboot, scv.qc);
 
     // Lat and Lon config settings
   if ((scv.lat_deg != 0.0) && (scv.lon_deg != 0.0)) {
-    sprintf (msg+strlen(msg), ",\"lat\":%f,\"lon\":%f", scv.lat_deg, scv.lon_deg);   
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), ",\"lat\":%f,\"lon\":%f", scv.lat_deg, scv.lon_deg);   
   }
 
   // Discovered Device List
   comma="";
-  sprintf (msg+strlen(msg), ",\"devs\":\"");
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), ",\"devs\":\"");
   if (RTC_exists) {
-    sprintf (msg+strlen(msg), "%srtc", comma);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%srtc", comma);
     comma=",";
   }
   if (SD_exists) {
-    sprintf (msg+strlen(msg), "%ssd", comma);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%ssd", comma);
     comma=",";
   }
   if (eeprom_exists) {
-    sprintf (msg+strlen(msg), "%seeprom", comma);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%seeprom", comma);
     comma=",";    
   }
   if (MUX_exists) {
-    sprintf (msg+strlen(msg), "%smux", comma);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%smux", comma);
     comma=",";    
   }
   if (DSMUX_exists) {
-    sprintf (msg+strlen(msg), "%sdsmux", comma);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%sdsmux", comma);
     comma=",";    
   }
   if (oled_type) {
-    sprintf (msg+strlen(msg), ",oled(%s)", OLED32 ? "32" : "64");  
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%soled(%s)", comma, OLED32 ? "32" : "64");  
+    comma=",";
   }
   if (gps_exists) {
-    sprintf (msg+strlen(msg), "%sgps(", comma);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%sgps(", comma);
     if (gps_valid) {
-      sprintf (msg+strlen(msg), "lat:%f,lon:%f,alt:%f,sat:%d", 
+      snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "lat:%f,lon:%f,alt:%f,sat:%d", 
         gps_lat, gps_lon, gps_altm, gps_sat);
     }
-    sprintf (msg+strlen(msg), ")");
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), ")");
     comma=","; 
   }
-  sprintf (msg+strlen(msg), "\""); 
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "\""); 
 
-  mux_info(msg, 1024, comma); // MUX SENSORS - tsm
-  dsmux_info(msg, 1024, comma); // DSMUX Temperature Sensors
+  mux_info(msg, sizeof(msg), comma); // MUX SENSORS - tsm
+  dsmux_info(msg, sizeof(msg), comma); // DSMUX Temperature Sensors
 
   // NoteCard
-  sprintf (msg+strlen(msg), ",\"nc\":{");
-  if (notecard_pi_get()){
-    sprintf (msg+strlen(msg), "\"v\":%.2f,", nc_pi.volts);
-    sprintf (msg+strlen(msg), "\"ps\":\"%s\",", nc_pi.power_state); // Power State
-    sprintf (msg+strlen(msg), "\"bcs\":%d,", nc_pi.charging);    // Battery Charging State 0, 1
-    sprintf (msg+strlen(msg), "\"t\":\"%.2f\",", nc_pi.temperature_c);
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), ",\"nc\":{");
+  notecard_pi_get();   // Each part refreshes on its own; report whichever parts read OK
+  if (nc_pi.supply_valid) {
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "\"v\":%.2f,", nc_pi.volts);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "\"ps\":\"%s\",", nc_pi.power_state); // Power State
   }
-  sprintf (msg+strlen(msg), "\"prod\":\"%s\",",scv.nc_product.c_str());
-  sprintf (msg+strlen(msg), "\"mode\":\"%s\",",scv.nc_mode.c_str());
-  sprintf (msg+strlen(msg), "\"obi\":%d,",scv.nc_outbound);
-  sprintf (msg+strlen(msg), "\"ibi\":%d,",scv.nc_inbound);
-  sprintf (msg+strlen(msg), "\"dfu\":%d,",scv.nc_dfu);
-  sprintf (msg+strlen(msg), "\"doa\":%d,",scv.nc_doa);
-  sprintf (msg+strlen(msg), "\"meth\":\"%s\",",scv.nc_method.c_str());
-  sprintf (msg+strlen(msg), "\"esa\":\"%s\",",scv.nc_esim_apn.c_str());
-  sprintf (msg+strlen(msg), "\"esm\":\"%s\"",scv.nc_esim_method.c_str());
-  sprintf (msg+strlen(msg), "}");
+  if (nc_pi.carrier_valid) {
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "\"bcs\":%d,", nc_pi.charging);    // Battery Charging State 0, 1
+  }
+  if (nc_pi.temperature_valid) {
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "\"t\":%.2f,", nc_pi.temperature_c);
+  }
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "\"prod\":\"%s\",",scv.nc_product.c_str());
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "\"mode\":\"%s\",",scv.nc_mode.c_str());
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "\"obi\":%d,",scv.nc_outbound);
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "\"ibi\":%d,",scv.nc_inbound);
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "\"dfu\":%d,",scv.nc_dfu);
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "\"doa\":%d,",scv.nc_doa);
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "\"meth\":\"%s\",",scv.nc_method.c_str());
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "\"esa\":\"%s\",",scv.nc_esim_apn.c_str());
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "\"esm\":\"%s\"",scv.nc_esim_method.c_str());
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "}");
 
   // SENSORS
   comma="";
-  sprintf (msg+strlen(msg), ",\"sensors\":\"");
-  bmp_info(msg, 1024, comma);
-  sht_info(msg, 1024, comma);
-  mcp_info(msg, 1024, comma);
-  htu_info(msg, 1024, comma);
-  pm25aqi_info(msg, 1024, comma);
-  tlw_info(msg, 1024, comma);
-  tsm_info(msg, 1024, comma);
-  Wind_info(msg, 1024, comma);
-  bh1750_info(msg, 1024, comma);
-  ltr390_info(msg, 1024, comma);
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), ",\"sensors\":\"");
+  bmp_info(msg, sizeof(msg), comma);
+  sht_info(msg, sizeof(msg), comma);
+  mcp_info(msg, sizeof(msg), comma);
+  htu_info(msg, sizeof(msg), comma);
+  pm25aqi_info(msg, sizeof(msg), comma);
+  tlw_info(msg, sizeof(msg), comma);
+  tsm_info(msg, sizeof(msg), comma);
+  Wind_info(msg, sizeof(msg), comma);
+  bh1750_info(msg, sizeof(msg), comma);
+  ltr390_info(msg, sizeof(msg), comma);
 
   if (scv.rg1) {
-    sprintf (msg+strlen(msg), "%sRG1(%s)", comma, pinNames[RAINGAUGE1_IRQ_PIN]); 
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%sRG1(%s)", comma, pinNames[RAINGAUGE1_IRQ_PIN]); 
     comma=",";
   } 
   if (nv_op1_state() == OP1_STATE_RAW) {
-    sprintf (msg+strlen(msg), "%sOP1R(%s)", comma, pinNames[OP1_PIN]);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%sOP1R(%s)", comma, pinNames[OP1_PIN]);
     comma=",";
   } 
   if (nv_op1_state() == OP1_STATE_RAIN) {
-    sprintf (msg+strlen(msg), "%sRG2(%s)", comma, pinNames[RAINGAUGE2_IRQ_PIN]);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%sRG2(%s)", comma, pinNames[RAINGAUGE2_IRQ_PIN]);
     comma=",";
   } 
   if (nv_op1_state() == OP1_STATE_DIST_5M) {
-    sprintf (msg+strlen(msg), "%s5MDIST(%s,%d)", 
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%s5MDIST(%s,%d)", 
       comma, pinNames[DISTANCE_GAUGE_PIN], scv.ds_baseline);
     comma=",";
   } 
   if (nv_op1_state() == OP1_STATE_DIST_10M) {
-    sprintf (msg+strlen(msg), "%s10MDIST(%s,%d)", 
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%s10MDIST(%s,%d)", 
       comma, pinNames[DISTANCE_GAUGE_PIN], scv.ds_baseline);
     comma=",";
   }
   if (nv_op2_state() == OP2_STATE_RAW) {
-    sprintf (msg+strlen(msg), "%sOP2R(%s)", comma, pinNames[OP2_PIN]);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%sOP2R(%s)", comma, pinNames[OP2_PIN]);
     comma=",";
   }
   if (nv_op2_state() == OP2_STATE_VOLTAIC) {
-    sprintf (msg+strlen(msg), "%sVBV(%s)", comma, pinNames[OP2_PIN]);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%sVBV(%s)", comma, pinNames[OP2_PIN]);
     comma=",";
   } 
    // Close off sensors
-  sprintf (msg+strlen(msg), "\"");
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "\"");
 
   // Derived Observatins
-  derived_info(msg, 1024, comma);
+  derived_info(msg, sizeof(msg), comma);
 
   // Adding closing }
-  sprintf (msg+strlen(msg), "}");
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "}");
+
+  // A full buffer means a field was cut off (the JSON is not valid). Raise INFO_MSG_SIZE in main.h.
+  if (strlen(msg) >= (sizeof(msg) - 1)) {
+    Output ("INFO:TRUNC");
+  }
 
   Serial_writeln(msg); 
 
@@ -211,7 +224,7 @@ void INFO_TT_NoteCard() {
  * ======================================================================================================================
  */
 void INFO_Do_NoteCard() {
-  if ((scv.nc_method == "c") || (scv.nc_method == "w")  || (scv.nc_method == "cw") || (scv.nc_method == "wc")) {
+  if (!notecard_ntn_enabled) {   // c, w, wc, or NTN turned off because a template failed
     INFO_TT_NoteCard();
   }
   else {
@@ -219,3 +232,5 @@ void INFO_Do_NoteCard() {
     // notecard_qnt_info(obsbuf);
   }
 }
+
+#endif // ENABLE_NOTECARD

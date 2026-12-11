@@ -442,7 +442,7 @@ void Serial_Initialize() {
     }
     int countdown=60; // Wait N seconds for serial connection, then move on.
     while (!Serial && countdown) {
-      HeartBeat(); // Provides 250ms delay
+      delay(250);  // Keep the same wait timing. No HeartBeat() here, HEARTBEAT_PIN is not an OUTPUT until later in setup()
       Blink(1, 750);
       countdown--;
     }

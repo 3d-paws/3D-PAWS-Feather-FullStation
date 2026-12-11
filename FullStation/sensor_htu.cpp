@@ -45,17 +45,17 @@ void htu_obs_do(int &sidx) {
     strcpy (obs.sensor[sidx].id, "ht1");
     obs.sensor[sidx].type = F_OBS;
     t = htu.readTemperature();
-    t = (isnan(t) || (t < QC_MIN_T)  || (t > QC_MAX_T))  ? QC_ERR_T  : t;
+    t = qc_temperature(t);
     obs.sensor[sidx].f_obs = t;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
 
     // HTU Humidity
     strcpy (obs.sensor[sidx].id, "hh1");
     obs.sensor[sidx].type = F_OBS;
     h = htu.readHumidity();
-    h = (isnan(h) || (h < QC_MIN_RH) || (h > QC_MAX_RH)) ? QC_ERR_RH : h;
+    h = qc_humidity(h);
     obs.sensor[sidx].f_obs = h;
-    obs.sensor[sidx++].inuse = true;
+    OBS_Next(sidx);
   }
 }
 

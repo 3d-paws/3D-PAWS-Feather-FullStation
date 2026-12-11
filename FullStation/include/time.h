@@ -23,6 +23,7 @@ extern unsigned long NoClockRecheckTime;
  uint32_t rtc_unixtime();
  void rtc_timestamp();
  bool rtc_refresh();
+ void rtc_Update_Check();
  void rtc_initialize();
  bool rtc_readserial();
  

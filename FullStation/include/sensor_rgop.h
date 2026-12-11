@@ -44,16 +44,16 @@
 extern volatile bool TurnLedOff;                 // Set true in rain gauge interrupt
 
 extern volatile unsigned int raingauge1_interrupt_count;
-extern uint64_t raingauge1_interrupt_stime;
-extern volatile uint64_t raingauge1_interrupt_ltime;
-extern uint64_t raingauge1_interrupt_toi;
+extern unsigned long raingauge1_interrupt_stime;
+extern volatile unsigned long raingauge1_interrupt_ltime;
+extern unsigned long raingauge1_interrupt_toi;
 
 extern volatile unsigned int raingauge2_interrupt_count;
-extern uint64_t raingauge2_interrupt_stime;
-extern volatile uint64_t raingauge2_interrupt_ltime;
-extern uint64_t raingauge2_interrupt_toi;
+extern unsigned long raingauge2_interrupt_stime;
+extern volatile unsigned long raingauge2_interrupt_ltime;
+extern unsigned long raingauge2_interrupt_toi;
 
-extern unsigned int dg_resolution_adjust;   // Distance guage
+extern float dg_resolution_adjust;   // Distance guage
 
 // Function prototype
 void raingauge1_interrupt_handler();

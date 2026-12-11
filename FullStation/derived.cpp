@@ -53,7 +53,19 @@ bool MSLP_exists = false;
  * ======================================================================================================================
  * Fuction Definations
  * =======================================================================================================================
- */ 
+ */
+
+/*
+ *=======================================================================================================================
+ * derived_bad() - true if an input is one of the QC_ERR_* values (-999.9 / -999), NaN or Inf
+ *   Compare with < -998.0, not == -999.9. A float -999.9f promoted to double is -999.9000244,
+ *   which is never equal to the double -999.9.
+ *   NaN should no longer reach here (qc_* functions convert it), the isnan/isinf is a safeguard.
+ *=======================================================================================================================
+ */
+static bool derived_bad(double v) {
+  return (isnan(v) || isinf(v) || (v < -998.0));
+}
 
 
 /* 
@@ -63,7 +75,7 @@ bool MSLP_exists = false;
  */
 void wbt_initialize() {
   Output("WBT:INIT");
-  if (MCP_1_exists && SHT_1_exists) {
+  if (SHT_1_exists) {
     WBT_exists = true;
     Output ("WBT:OK");
   }
@@ -84,7 +96,7 @@ void wbt_initialize() {
  * SEE https://journals.ametsoc.org/view/journals/apme/50/11/jamc-d-11-0143.1.xml
  * SEE https://www.omnicalculator.com/physics/wet-bulb
  * 
- * Tw = T * atan[0.151977(RH + 8.3,3659)^1/2] + atan(T + RH%) - atan(RH - 1.676311)  + 0.00391838(RH)^3/2 * atan(0.023101 * RH%) - 4.686035
+ * Tw = T * atan[0.151977(RH + 8.313659)^1/2] + atan(T + RH%) - atan(RH - 1.676331)  + 0.00391838(RH)^3/2 * atan(0.023101 * RH%) - 4.686035
  * 
  * [ ] square bracket denote grouping for order of operations. 
  *     In Arduino code, square brackets are not used for mathematical operations. Instead, parentheses ( ).
@@ -93,8 +105,8 @@ void wbt_initialize() {
  *=======================================================================================================================
  */
 double wbt_calculate(double T, double RH) {
-  if ((T == -999.9) || (RH == -999.9)) {
-    return (-999.9);
+  if (derived_bad(T) || derived_bad(RH)) {
+    return (QC_ERR_T);
   }
 
   // Output("WBT:CALC");
@@ -102,14 +114,14 @@ double wbt_calculate(double T, double RH) {
   // Equation components
   double term1 = T * atan(0.151977 * sqrt(RH + 8.313659));
   double term2 = atan(T + RH);
-  double term3 = atan(RH - 1.676311);
+  double term3 = atan(RH - 1.676331);
   double term4 = 0.00391838 * pow(RH, 1.5) * atan(0.023101 * RH);
   double constant = 4.686035;
 
   // Wet bulb temperature calculation
   double Tw = term1 + term2 - term3 + term4 - constant;
 
-  Tw = (isnan(Tw) || (Tw < QC_MIN_T)  || (Tw >QC_MAX_T))  ? QC_ERR_T  : Tw;
+  Tw = qc_temperature(Tw);
   return (Tw);
 }
 
@@ -149,20 +161,21 @@ float hi_calculate(float T, float RH) {
   float HI;
   float HI_f;
 
-  if ((T == -999.9) || (RH == -999.9)) {
-    return (-999.9);
+  if (derived_bad(T) || derived_bad(RH)) {
+    return (QC_ERR_HI);
   }
 
   // Convert temperature from Celsius to Fahrenheit
   float T_f = T * 9.0 / 5.0 + 32.0;
 
   // Steadman's equation
-  HI_f = 0.5 * (T_f + 61.0 + ((T_f - 68.0)*1.2) + (RH * 0.094));
+  float HI_s = 0.5 * (T_f + 61.0 + ((T_f - 68.0)*1.2) + (RH * 0.094));
 
-  // Compute the average of the simple HI with the actual temperature [deg F]
-  HI_f = (HI_f + T_f) / 2;
+  // NWS: the simple formula above already averages with T (the 0.5 * {T + ...}).
+  // If that value is 80F or more use Rothfusz, otherwise the simple value is the heat index.
+  HI_f = HI_s;
 
-  if (HI_f >= 80.0) { 
+  if (HI_s >= 80.0) {
     // Use Rothfusz's equation
     
     // Constants for the Heat Index formula
@@ -207,7 +220,7 @@ float hi_calculate(float T, float RH) {
   HI = (HI_f - 32.0) * 5.0 / 9.0;
 
   // Quality Control Check
-  HI = (isnan(HI) || (HI < QC_MIN_HI)  || (HI >QC_MAX_HI))  ? QC_ERR_HI  : HI;
+  HI = qc_heatindex(HI);
 
   return (HI);
 }
@@ -240,16 +253,22 @@ void wbgt_initialize() {
  */
 double wbgt_using_hi(double HIc) {
 
-  if (HIc == -999.9) {
-    return (-999.9);
+  if (derived_bad(HIc)) {
+    return (QC_ERR_T);
+  }
+
+  // Formula is a heat-stress fit; not meaningful below freezing
+  if (HIc < 0.0) {
+    return (QC_ERR_T);
   }
 
   double HIf = HIc * 9.0 / 5.0 + 32.0;
+  if (HIf > 141.2) HIf = 141.2;   // Fit peaks here and turns down above it; hold at the peak
 
   // Below produces Wet Bulb Globe Temperature in Celsius
   double TWc = -0.0034 * pow(HIf, 2) + 0.96 * HIf - 34;
 
-  TWc = (isnan(TWc) || (TWc < QC_MIN_T)  || (TWc >QC_MAX_T))  ? QC_ERR_T  : TWc;
+  TWc = qc_temperature(TWc);
   return (TWc);
 }
 
@@ -259,13 +278,17 @@ double wbgt_using_hi(double HIc) {
  *=======================================================================================================================
  */
 double wbgt_using_wbt(double Ta, double Tg, double Tw) {
-  // Ta = mcp1 temp
-  // Tg = mcp3 temp
+  // Ta = sht1 temp (air)
+  // Tg = mcp3 temp (globe)
   // Tw = wbt_calculate(Ta, RH)
+
+  if (derived_bad(Ta) || derived_bad(Tg) || derived_bad(Tw)) {
+    return (QC_ERR_T);
+  }
 
   double wbgt = (0.7 * Tw) + (0.2 * Tg) + (0.1 * Ta);  // This will be Celsius
 
-  wbgt = (isnan(wbgt) || (wbgt < QC_MIN_T)  || (wbgt >QC_MAX_T))  ? QC_ERR_T  : wbgt;
+  wbgt = qc_temperature(wbgt);
 
   return (wbgt);
 }
@@ -303,23 +326,24 @@ void mslp_initialize() {
  *    Relative humidity RH (%%)           sht1_humid      RH
  *    Station pressure ps (hPa)           bmp_1_pressure  ps
  *    Station height (m)                  elevation       station_height
+ *
+ *  Vapor pressure e = RH/100 x saturation vapor pressure at Ts (Magnus formula, 6.112 hPa, 17.67, 243.5 C).
+ *  Before 2026-12-10, e was taken from an estimated dew point Td = Ts - (100 - RH)/5. That estimate is only
+ *  good above about 50% RH. In drier air it set Td too high, so e and Tv were too high and MSLP read low,
+ *  about 1.4 hPa at Ts 40 C, RH 10%, 1500 m. Humid stations see almost no change.
  *=======================================================================================================================
  */
 double mslp_calculate(float Ts, float RH, float ps, int station_height) {
   double e, r, q;
   double L = 0.0065;   // Lapse rate (K/m)
   double T, Tv, P0;
-  double Td;
 
-  if ((Ts == QC_ERR_T) || (RH == QC_ERR_RH) || (ps == QC_ERR_P) || (station_height == QC_ERR_ELEV) ) {
+  if (derived_bad(Ts) || derived_bad(RH) || derived_bad(ps) || (station_height == QC_ERR_ELEV) ) {
     return (QC_ERR_P);
   }
 
-  // Calculate dew point Td (deg C) from Ts and RH
-  Td = Ts - ((100.0 - RH) / 5.0);
-
-  // Step 1: Vapor pressure (hPa)
-  e = 6.112 * exp((17.67 * Td) / (Td + 243.5));
+  // Step 1: Vapor pressure (hPa) = RH x saturation vapor pressure at Ts (Magnus formula)
+  e = (RH / 100.0) * 6.112 * exp((17.67 * Ts) / (Ts + 243.5));
 
   // Step 2: Mixing ratio r (kg/kg)
   r = 0.622 * e / (ps - e);
@@ -335,6 +359,9 @@ double mslp_calculate(float Ts, float RH, float ps, int station_height) {
 
   // Calculate mean sea level pressure (hPa) using the exponential formula
   P0 = ps * exp((9.80665 * station_height) / (287.05 * Tv));
+
+  // Quality Control Check
+  P0 = qc_pressure(P0);
 
   return (P0);
 }
@@ -377,7 +404,7 @@ void derived_info(char *rest, int size, const char *&comma) {
   sprintf (buf+strlen(buf), "\"");
 
   // can we add with out over flowing?
-  if ((used + strlen(buf)) < size) {
+  if ((used + strlen(comma) + strlen(buf)) < size) {   // comma + text + NUL must fit
     sprintf(rest + used, "%s%s", comma, buf);
     comma = ",";
   }
@@ -398,15 +425,19 @@ void derived_obs_do(int &sidx) {
     strcpy (obs.sensor[sidx].id, "hi");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) heat_index;
-    obs.sensor[sidx++].inuse = true;    
+    OBS_Next(sidx);    
   }
   
-  // Wet Bulb Temperature
+  // Wet Bulb Temperature, also needed by WBGT with globe sensor (MCP3)
+  if (WBT_exists || WBGT_exists) {
+    wetbulb_temp = wbt_calculate(sht1_temp, sht1_humid);
+  }
+
   if (WBT_exists) {
     strcpy (obs.sensor[sidx].id, "wbt");
     obs.sensor[sidx].type = F_OBS;
-    obs.sensor[sidx].f_obs = (float) wbt_calculate(sht1_temp, sht1_humid);
-    obs.sensor[sidx++].inuse = true;    
+    obs.sensor[sidx].f_obs = (float) wetbulb_temp;
+    OBS_Next(sidx);    
   }
 
   // Wet Bulb Globe Temperature
@@ -422,15 +453,16 @@ void derived_obs_do(int &sidx) {
     strcpy (obs.sensor[sidx].id, "wbgt");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) wbgt;
-    obs.sensor[sidx++].inuse = true;    
+    OBS_Next(sidx);    
   }
 
+  // Mean Sealevel Pressure
   if (MSLP_exists) {
     float mslp = (float) mslp_calculate(sht1_temp, sht1_humid, bmp_1_pressure, scv.elevation);
     strcpy (obs.sensor[sidx].id, "mslp");
     obs.sensor[sidx].type = F_OBS;
     obs.sensor[sidx].f_obs = (float) mslp;
-    obs.sensor[sidx++].inuse = true;  
+    OBS_Next(sidx);  
   }
 }
 

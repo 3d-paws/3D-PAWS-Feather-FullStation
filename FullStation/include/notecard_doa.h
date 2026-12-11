@@ -3,11 +3,13 @@
  *  notecard_doa.h - Notecard DO Action Definations
  * ======================================================================================================================
  */
+#include "features.h"
+#if ENABLE_NOTECARD
 
 /*
     At Notehub web interface
         |
-        | Add a JSON Note to data.qi for a specific device, for example {"doaction":"INFO"}
+        | Add a JSON Note to doaction.qi for a specific device, for example {"DO":"INFO"}
         v
     Notehub
         |
@@ -24,3 +26,5 @@
 
 // Extern variables
 void notecard_doa_check();
+
+#endif // ENABLE_NOTECARD

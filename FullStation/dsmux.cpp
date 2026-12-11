@@ -25,9 +25,30 @@
  * =======================================================================================================================
  */
 
-/* 
+/*
  *=======================================================================================================================
- * dsmux_readTemperature() - 
+ * dsmux_crc8() - Dallas/Maxim 1-Wire CRC8 (polynomial X^8 + X^5 + X^4 + 1)
+ *=======================================================================================================================
+ */
+static uint8_t dsmux_crc8(const uint8_t *data, uint8_t len) {
+  uint8_t crc = 0;
+  while (len--) {
+    uint8_t inbyte = *data++;
+    for (uint8_t i = 8; i; i--) {
+      uint8_t mix = (crc ^ inbyte) & 0x01;
+      crc >>= 1;
+      if (mix) {
+        crc ^= 0x8C;
+      }
+      inbyte >>= 1;
+    }
+  }
+  return (crc);
+}
+
+/*
+ *=======================================================================================================================
+ * dsmux_readTemperature() - Read DS18B20 on channel. Returns NAN if no sensor, bus error, or bad CRC
  *=======================================================================================================================
  */
 float dsmux_readTemperature(uint8_t channel) {
@@ -39,23 +60,62 @@ float dsmux_readTemperature(uint8_t channel) {
   }
 
   // Start temperature conversion
-  ds248x.OneWireReset();
-  ds248x.OneWireWriteByte(DS18B20_CMD_SKIP_ROM); // Skip ROM command
-  ds248x.OneWireWriteByte(DS18B20_CMD_CONVERT_T); // Convert T command
+  if (!ds248x.OneWireReset()) {                              // No presence pulse or bus shorted
+    sprintf (Buffer32Bytes, "DSMUX:CH%d NO SENSOR", channel);
+    Output(Buffer32Bytes);
+    return NAN;
+  }
+  if (!ds248x.OneWireWriteByte(DS18B20_CMD_SKIP_ROM) ||       // Skip ROM command
+      !ds248x.OneWireWriteByte(DS18B20_CMD_CONVERT_T)) {      // Convert T command
+    Output("DSMUX:CONV ERR");
+    return NAN;
+  }
   delay(750); // Wait for conversion (750ms for maximum precision)
 
   // Read scratchpad
-  ds248x.OneWireReset();
-  ds248x.OneWireWriteByte(DS18B20_CMD_SKIP_ROM); // Skip ROM command
-  ds248x.OneWireWriteByte(DS18B20_CMD_READ_SCRATCHPAD); // Read Scratchpad command
+  if (!ds248x.OneWireReset()) {
+    sprintf (Buffer32Bytes, "DSMUX:CH%d NO SENSOR", channel);
+    Output(Buffer32Bytes);
+    return NAN;
+  }
+  if (!ds248x.OneWireWriteByte(DS18B20_CMD_SKIP_ROM) ||       // Skip ROM command
+      !ds248x.OneWireWriteByte(DS18B20_CMD_READ_SCRATCHPAD)) {// Read Scratchpad command
+    Output("DSMUX:READ ERR");
+    return NAN;
+  }
 
   uint8_t data[9];
   for (int i = 0; i < 9; i++) {
-    ds248x.OneWireReadByte(&data[i]);
+    if (!ds248x.OneWireReadByte(&data[i])) {
+      Output("DSMUX:READ ERR");
+      return NAN;
+    }
+  }
+
+  // Byte 8 is the CRC of bytes 0-7
+  if (dsmux_crc8(data, 8) != data[8]) {
+    sprintf (Buffer32Bytes, "DSMUX:CH%d CRC ERR", channel);
+    Output(Buffer32Bytes);
+    return NAN;
+  }
+
+  // Config register (byte 4) bits 4-0 always read 1. All zeros (CRC of zeros is 0) or garbage fails this.
+  if ((data[4] & 0x1F) != 0x1F) {
+    sprintf (Buffer32Bytes, "DSMUX:CH%d BAD DATA", channel);
+    Output(Buffer32Bytes);
+    return NAN;
   }
 
   // Calculate temperature
   int16_t raw = (data[1] << 8) | data[0];
+
+  // 85.0C (0x0550) is the power-on reset value, the conversion did not run (power dip / brownout)
+  if (raw == 0x0550) {
+    sprintf (Buffer32Bytes, "DSMUX:CH%d 85C RESET", channel);
+    Output(Buffer32Bytes);
+    return NAN;
+  }
+
   float celsius = (float)raw / 16.0;
 
   return (celsius);
@@ -107,13 +167,13 @@ void dsmux_obs_do(int &sidx) {
     for (int channel=0; channel<DS248X_CHANNELS; channel++) {
       if (dsmux_sensor_exists[channel]) {
         float t = dsmux_readTemperature(channel);
-        t = (isnan(t) || (t < QC_MIN_T)  || (t > QC_MAX_T))  ? QC_ERR_T  : t;
+        t = qc_temperature(t);
 
         sprintf (Buffer32Bytes, "dst%d", channel);
         strcpy (obs.sensor[sidx].id, Buffer32Bytes);
         obs.sensor[sidx].type = F_OBS;
         obs.sensor[sidx].f_obs = (float) t;
-        obs.sensor[sidx++].inuse = true;
+        OBS_Next(sidx);
       }
     }
   }
@@ -137,7 +197,7 @@ void dsmux_info(char *rest, int size, const char *&comma) {
         comma1=",";
       }
     }
-    if (!count) {
+    if (count) {
       sprintf (Buffer32Bytes+strlen(Buffer32Bytes), "\"");
     }
     else {
@@ -148,7 +208,7 @@ void dsmux_info(char *rest, int size, const char *&comma) {
     int used = strlen(rest);
 
     if (used + strlen(Buffer32Bytes) < size) {
-      printf(rest + used, "%s", Buffer32Bytes);
+      sprintf(rest + used, "%s", Buffer32Bytes);
       comma = ",";
     }
     else {
@@ -178,9 +238,9 @@ void dsmux_initialize() {
       if (dsmux_sensor_exists[channel]) {
         float t = dsmux_readTemperature(channel);
 
-        sprintf (Buffer32Bytes, "  dst-%d=%.2f %02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X",
+        sprintf (msgbuf, "  dst-%d=%.2f %02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X",
           channel, t, addr[0],addr[1],addr[2],addr[3], addr[4],addr[5],addr[6],addr[7]);
-        Output(Buffer32Bytes);  
+        Output(msgbuf);
         count++;
       }
     }

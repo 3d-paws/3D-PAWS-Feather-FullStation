@@ -15,14 +15,18 @@
  */
 
 #ifdef ARDUINO_FEATHER_M4
-#define VBATPIN      A6
-#define SAMDSNADDR   0x008061FC
+#define VBATPIN      A6            // Not shared with another pin
 #else
-#define VBATPIN      A7
-#define SAMDSNADDR   0x0080A00C
+#define VBATPIN      A7            // Also known as D9, shared with the eInk CS (see vbat_get())
 #endif
 #define LED_PIN      LED_BUILTIN
 
+// SPI chip select of the onboard radio: RFM95 (M0 LoRa) or ATWINC1500 (M0 WiFi).
+// Must be HIGH whenever another SPI device (SD, eInk) is in use.
+// On the M0 Adalogger this pin is the green LED; on the M4 Express it is the NeoPixel.
+#define RADIO_SPI_CS 8
+
+// Serial number addresses for GetDeviceID() are in feather.cpp (the 4 words are not contiguous)
 
 // m0 = Adafruit Feather M0 Basic Proto
 // lg = Adafruit Feather M0 Adalogger
@@ -43,6 +47,8 @@ extern const char* pinNames[];
 // Function prototypes
 void SystemReset();
 void DeviceReset();
+void DailyReboot_Check();
 float vbat_get();
+int FreeRam();
 void GetDeviceID();
 void boardcfg_initialize();

@@ -3,9 +3,9 @@
  *  info.lorawan - Station Information Functions
  * ======================================================================================================================
  */
-//#include <Arduino.h>
-//#include <SdFat.h>
-//#include <RTClib.h>
+#include "include/features.h"
+
+#if ENABLE_LORAWAN
 
 #include "include/ssbits.h"
 #include "include/eeprom.h"
@@ -58,8 +58,8 @@
 void INFO_Send_LoRaWAN(char *msg) {
 
   // Safty check
-  size_t len = strnlen(msg, 222);
-  if (len == 0 || len > 222) {
+  size_t len = strnlen(msg, LORA_PAYLOAD + 1);
+  if (len == 0 || len > (size_t) LW_PayloadMax()) {
     Output("INFO->PUB InvalLen");
   }
 
@@ -89,6 +89,65 @@ void INFO_Send_LoRaWAN(char *msg) {
 
 /*
  * ======================================================================================================================
+ * INFO_Send_LoRaWAN_Fields() - Send msg (comma separated JSON fields) in as many LoRa packets as needed.
+ *   Each packet is header + "," + whole fields + "}". A field is never split across packets.
+ *   Commas inside a quoted value ("devs":"rtc,sd") are not field separators.
+ *   A field too big to fit even alone is skipped and logged; it is still written to INFO.TXT.
+ * =======================================================================================================================
+ */
+void INFO_Send_LoRaWAN_Fields(const char *header, const char *msg) {
+  char loramsg[LORA_PAYLOAD + 1];               // LW_PayloadMax() is never more than LORA_PAYLOAD
+  size_t max  = (size_t) LW_PayloadMax();
+  size_t hlen = strlen(header);
+  size_t used = 0;                              // bytes of ",field" in loramsg after the header
+  const char *p = msg;
+
+  while (*p) {
+    // Find the end of this field: a comma outside quotes, or end of string
+    const char *start = p;
+    bool inquote = false;
+    while (*p && (inquote || (*p != ','))) {
+      if (*p == '"') inquote = !inquote;
+      p++;
+    }
+    size_t flen = p - start;
+    if (*p == ',') p++;                         // step over the separator
+    if (flen == 0) continue;
+
+    if ((hlen + 1 + flen + 1) > max) {          // header + "," + field + "}" can never fit
+      sprintf (Buffer32Bytes, "INFO->FIELD TOO BIG %u", (unsigned) flen);
+      Output (Buffer32Bytes);
+      continue;
+    }
+
+    if (used && ((hlen + used + 1 + flen + 1) > max)) {   // Field does not fit, send what we have
+      strcat (loramsg, "}");
+      Serial_writeln(loramsg);
+      if (LW_isJoined()) LW_WaitOnTXRXPEND(INFO_LW_WAIT_BUF_CLR);  // Make sure we can buffer a new message
+      INFO_Send_LoRaWAN(loramsg);                                   // Not joined: goes straight to N2S
+      if (LW_isJoined()) LW_WaitOnTXRXPEND(INFO_LW_WAIT_BUF_CLR);
+      used = 0;
+    }
+
+    if (used == 0) {
+      strcpy (loramsg, header);
+    }
+    strcat (loramsg, ",");
+    strncat (loramsg, start, flen);
+    used += 1 + flen;
+  }
+
+  if (used) {                                    // Send the last packet
+    strcat (loramsg, "}");
+    Serial_writeln(loramsg);
+    if (LW_isJoined()) LW_WaitOnTXRXPEND(INFO_LW_WAIT_BUF_CLR);
+    INFO_Send_LoRaWAN(loramsg);
+    if (LW_isJoined()) LW_WaitOnTXRXPEND(INFO_LW_WAIT_BUF_CLR);
+  }
+}
+
+/*
+ * ======================================================================================================================
  * INFO_Do_LoRaWAN() - Get and Send System Information
  *   Build one complete info message to be save in INFO.TXT - fullmsg - JSON format
  *   If LoRaWAN send multiple 222 byte messages so multiple JSON formatted messages
@@ -99,9 +158,8 @@ void INFO_Send_LoRaWAN(char *msg) {
  */
 void INFO_Do_LoRaWAN() {
   char header[32];
-  char loramsg[256];
-  char fullmsg[1024];   // Holds JSON observations to write to INFO.TXT
   char msg[256];
+  char fullmsg[INFO_MSG_SIZE];   // Holds JSON observations to write to INFO.TXT
   const char *comma = "";
   float vbat;
 
@@ -124,7 +182,7 @@ void INFO_Do_LoRaWAN() {
   // bv = 4.27                                         =   4 bytes
   // hth = 646721                                      =   6 bytes
   // elev = 8849                                       =   4 bytes
-  // ,"obsi":"%dm","t2nt":"s","drbt":"m"               =  31 bytes
+  // ,"obsi":"%dm","t2nt":"s","drbt":"h"               =  31 bytes
   // obsi = 30                                         =   2 bytes
   // tn2t = 1800                                       =   4 bytes
   // drbt = 22                                         =   2 bytes
@@ -132,31 +190,25 @@ void INFO_Do_LoRaWAN() {
   // }                                                 =   1 byte
   //                                               sum = 201 bytes
 
-  // Example below is 193 characters
-  // {"MT":"INFO","at":"2026-10-26T17:30:04","devid":"548FA41EF43EE791","board":"LW","ver":"FFS-261126","bv":4.27,"hth":1,"elev":0,"rtro":"0:0","obsi":"1m","t2nt":"4294907s","drbt":"22m","n2s":"NF"}
+  // Example below is 188 characters
+  // {"MT":"INFO","at":"2026-10-26T17:30:04","devid":"548FA41EF43EE791","board":"LW","ver":"FFS-261126","bv":4.27,"hth":1,"elev":0,"rtro":"0:0","obsi":"1m","t2nt":"59s","drbt":"22h","n2s":"NF"}
 
-  sprintf (msg, "\"at\":\"%s\",\"devid\":\"%s\",\"board\":\"%s\",\"ver\":\"%s\",\"bv\":%.2f,\"hth\":%d,\"elev\":%d,\"rtro\":\"%d:%d\"",
+  sprintf (msg, "\"at\":\"%s\",\"devid\":\"%s\",\"board\":\"%s\",\"ver\":\"%s\",\"bv\":%.2f,\"hth\":%lu,\"elev\":%d,\"rtro\":\"%d:%d\"",
     timestamp, DeviceID,board_config_tag[board_config], versioninfo, 
     vbat, SystemStatusBits, scv.elevation, scv.rtro_hour, scv.rtro_minute);
   
   // obs_period (1,5,6,10,15,20,30), 1 minute observation period is the default
   // daily_reboot Number of hours between daily reboots, A value of 0 disables this feature
-  sprintf (msg+strlen(msg), ",\"obsi\":\"%dm\",\"t2nt\":\"%ds\",\"drbt\":\"%dm\"",
-    scv.obsi, (int)((millis()-time_to_next_obs())/1000), scv.daily_reboot);
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), ",\"obsi\":\"%dm\",\"t2nt\":\"%ds\",\"drbt\":\"%dh\",\"qc\":%d",
+    scv.obsi, (int)((int32_t)(Time_of_next_obs - millis()) / 1000), scv.daily_reboot, scv.qc);
 
   // Update INFO.TXT file
   SD_NeedToSend_Status(Buffer32Bytes);
-  sprintf (msg+strlen(msg), ",\"n2s\":%s", Buffer32Bytes);
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), ",\"n2s\":%s", Buffer32Bytes);
 
   // Tally it all up
   sprintf (fullmsg+strlen(fullmsg), ",%s", msg);
-  sprintf (loramsg, "%s,%s}", header, msg);
-
-  Serial_writeln(loramsg);
-
-  LW_WaitOnTXRXPEND(INFO_LW_WAIT_BUF_CLR); // Make sure we can buffer a new message
-  INFO_Send_LoRaWAN(loramsg);
-  LW_WaitOnTXRXPEND(INFO_LW_WAIT_BUF_CLR); // Make sure we can buffer a new message
+  INFO_Send_LoRaWAN_Fields(header, msg);  // Split into as many packets as the SF allows
 
   //LW_WaitBetween(INFO_LW_WAIT_BTWN_TM);
 
@@ -183,67 +235,64 @@ void INFO_Do_LoRaWAN() {
   // lstp - LW Transmit Power 14 to 20
   sprintf (msg, "\"LW\":\"%s,",LW_Region());
   if ((scv.lw_mode == "OTAA") || (scv.lw_mode == "ABP")) {
-    sprintf (msg+strlen(msg), "%s,", scv.lw_mode.c_str());
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%s,", scv.lw_mode.c_str());
   }
   else {
-    sprintf (msg+strlen(msg), "ERR,");
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "ERR,");
   }
-  sprintf (msg+strlen(msg), "%d,%d\"", scv.lw_sf, scv.lw_txpwr);
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%d,%d\"", scv.lw_sf, scv.lw_txpwr);
 
   // Discovered Device List
   comma="";
-  sprintf (msg+strlen(msg), ",\"devs\":\"");
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), ",\"devs\":\"");
   if (RTC_exists) {
-    sprintf (msg+strlen(msg), "%srtc", comma);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%srtc", comma);
     comma=",";
   }
   if (SD_exists) {
-    sprintf (msg+strlen(msg), "%ssd", comma);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%ssd", comma);
     comma=",";
   }
   if (eeprom_exists) {
-    sprintf (msg+strlen(msg), "%seeprom", comma);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%seeprom", comma);
     comma=",";    
   }
   if (MUX_exists) {
-    sprintf (msg+strlen(msg), "%smux", comma);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%smux", comma);
     comma=",";    
   }
   if (DSMUX_exists) {
-    sprintf (msg+strlen(msg), "%sdsmux", comma);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%sdsmux", comma);
     comma=",";    
   }
   if (oled_type) {
-    sprintf (msg+strlen(msg), ",oled(%s)", OLED32 ? "32" : "64");  
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%soled(%s)", comma, OLED32 ? "32" : "64");  
+    comma=",";
   }
   if (gps_exists) {
-    sprintf (msg+strlen(msg), "%sgps(", comma);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%sgps(", comma);
     if (gps_valid) {
-      sprintf (msg+strlen(msg), "lat:%f,lon:%f,alt:%f,sat:%d", 
+      snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "lat:%f,lon:%f,alt:%f,sat:%d", 
         gps_lat, gps_lon, gps_altm, gps_sat);
     }
-    sprintf (msg+strlen(msg), ")");
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), ")");
     comma=","; 
   }
-  sprintf (msg+strlen(msg), "\""); 
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "\""); 
+  comma=",";  // "devs" field is closed; from here comma separates JSON fields, not devices
 
-  mux_info(msg, 1024, comma); // MUX SENSORS - tsm
-  dsmux_info(msg, 1024, comma); // DSMUX Temperature Sensors
+  mux_info(msg, sizeof(msg), comma); // MUX SENSORS - tsm
+  dsmux_info(msg, sizeof(msg), comma); // DSMUX Temperature Sensors
 
   // Lat and Lon config settings
   if ((scv.lat_deg != 0.0) && (scv.lon_deg != 0.0)) {
-    sprintf (msg+strlen(msg), "%s\"lat\":%f,\"lon\":%f", comma, scv.lat_deg, scv.lon_deg);   
+    size_t used = strlen(msg);
+    snprintf (msg+used, sizeof(msg)-used, "%s\"lat\":%f,\"lon\":%f", comma, scv.lat_deg, scv.lon_deg);
   }
 
   // Tally it all up
   sprintf (fullmsg+strlen(fullmsg), ",%s", msg);
-  sprintf (loramsg, "%s,%s}", header, msg);
-
-  Serial_writeln(loramsg);
-
-  LW_WaitOnTXRXPEND(INFO_LW_WAIT_BUF_CLR); // Make sure we can buffer a new message
-  INFO_Send_LoRaWAN(loramsg);
-  LW_WaitOnTXRXPEND(INFO_LW_WAIT_BUF_CLR); // Make sure we can buffer a new message
+  INFO_Send_LoRaWAN_Fields(header, msg);  // Split into as many packets as the SF allows
 
   // LW_WaitBetween(INFO_LW_WAIT_BTWN_TM);
 
@@ -277,79 +326,72 @@ void INFO_Do_LoRaWAN() {
   // SENSORS
   comma="";
   sprintf (msg, "\"sensors\":\"");
-  bmp_info(msg, 1024, comma);
-  sht_info(msg, 1024, comma);
-  mcp_info(msg, 1024, comma);
-  htu_info(msg, 1024, comma);
-  pm25aqi_info(msg, 1024, comma);
-  tlw_info(msg, 1024, comma);
-  tlw_info(msg, 1024, comma);
-  tsm_info(msg, 1024, comma);
-  bh1750_info(msg, 1024, comma);
-  ltr390_info(msg, 1024, comma);
+  bmp_info(msg, sizeof(msg), comma);
+  sht_info(msg, sizeof(msg), comma);
+  mcp_info(msg, sizeof(msg), comma);
+  htu_info(msg, sizeof(msg), comma);
+  pm25aqi_info(msg, sizeof(msg), comma);
+  tlw_info(msg, sizeof(msg), comma);
+  tsm_info(msg, sizeof(msg), comma);
+  bh1750_info(msg, sizeof(msg), comma);
+  ltr390_info(msg, sizeof(msg), comma);
 
   if (scv.wind) {
-    sprintf (msg+strlen(msg), "%sWIND", comma);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%sWIND", comma);
     comma=",";
-    sprintf (msg+strlen(msg), "%sWS(%s)", comma, pinNames[ANEMOMETER_IRQ_PIN]);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%sWS(%s)", comma, pinNames[ANEMOMETER_IRQ_PIN]);
 
     if (AS5600_exists) {
-      sprintf (msg+strlen(msg), "%sAS5600", comma);
+      snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%sAS5600", comma);
     }
     else {
-      sprintf (msg+strlen(msg), "%s!AS5600", comma);
+      snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%s!AS5600", comma);
     }
   }
   else {
-    sprintf (msg+strlen(msg), "%s!WIND", comma);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%s!WIND", comma);
     comma=",";
   }
 
   if (scv.rg1) {
-    sprintf (msg+strlen(msg), "%sRG1(%s)", comma, pinNames[RAINGAUGE1_IRQ_PIN]); 
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%sRG1(%s)", comma, pinNames[RAINGAUGE1_IRQ_PIN]); 
     comma=",";
   }
   if (nv_op1_state() == OP1_STATE_RAW) {
-    sprintf (msg+strlen(msg), "%sOP1R(%s)", comma, pinNames[OP1_PIN]);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%sOP1R(%s)", comma, pinNames[OP1_PIN]);
     comma=",";
   } 
   if (nv_op1_state() == OP1_STATE_RAIN) {
-    sprintf (msg+strlen(msg), "%sRG2(%s)", comma, pinNames[RAINGAUGE2_IRQ_PIN]);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%sRG2(%s)", comma, pinNames[RAINGAUGE2_IRQ_PIN]);
     comma=",";
   } 
   if (nv_op1_state() == OP1_STATE_DIST_5M) {
-    sprintf (msg+strlen(msg), "%s5MDIST(%s,%d)", 
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%s5MDIST(%s,%d)", 
       comma, pinNames[DISTANCE_GAUGE_PIN], scv.ds_baseline);
     comma=",";
   } 
   if (nv_op1_state() == OP1_STATE_DIST_10M) {
-    sprintf (msg+strlen(msg), "%s10MDIST(%s,%d)", 
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%s10MDIST(%s,%d)", 
       comma, pinNames[DISTANCE_GAUGE_PIN], scv.ds_baseline);
     comma=",";
   }
   if (nv_op2_state() == OP2_STATE_RAW) {
-    sprintf (msg+strlen(msg), "%sOP2R(%s)", comma, pinNames[OP2_PIN]);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%sOP2R(%s)", comma, pinNames[OP2_PIN]);
     comma=",";
   }
   if (nv_op2_state() == OP2_STATE_VOLTAIC) {
-    sprintf (msg+strlen(msg), "%sVBV(%s)", comma, pinNames[OP2_PIN]);
+    snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "%sVBV(%s)", comma, pinNames[OP2_PIN]);
     comma=",";
   } 
   // Close off sensors
-  sprintf (msg+strlen(msg), "\"");
+  snprintf (msg+strlen(msg), sizeof(msg)-strlen(msg), "\"");
 
   // Derived Observatins
-  derived_info(msg, 1024, comma);
+  derived_info(msg, sizeof(msg), comma);
 
   // Tally it all up
   sprintf (fullmsg+strlen(fullmsg), ",%s}", msg);
-  sprintf (loramsg, "%s,%s}", header, msg);
-
-  Serial_writeln(loramsg);
-
-  LW_WaitOnTXRXPEND(INFO_LW_WAIT_BUF_CLR); // Make sure we can buffer a new message
-  INFO_Send_LoRaWAN(loramsg);
-  LW_WaitOnTXRXPEND(INFO_LW_WAIT_BUF_CLR); // Make sure we can buffer a new message
+  INFO_Send_LoRaWAN_Fields(header, msg);  // Split into as many packets as the SF allows
 
   // LW_WaitBetween(INFO_LW_WAIT_BTWN_TM); //
   // LW_WaitOnTXRXPEND(INFO_LW_WAIT_BUF_CLR); // Lets wait for the buffer to clear
@@ -358,3 +400,5 @@ void INFO_Do_LoRaWAN() {
   Serial_writeln(fullmsg);
   SD_UpdateInfoFile(fullmsg);
 }
+
+ #endif // ENABLE_LORAWAN
