@@ -9,13 +9,14 @@
 #include <TinyGPS++.h>                        // Parse GPS data stream
 
 #define GPS_ADDRESS 0x10
-#define GPS_RX_PIN 0   // D0 wired to the PA1010D RX pin (not its WAKE pin). Held HIGH (UART idle).
-                       // A LOW pulse on RX wakes the GPS from standby. GPS RST is not connected.
-                       // A hung GPS is recovered by the daily power-cycle reboot.
+#define GPS_RST_PIN 0  // D0 wired to the PA1010D RST pin (active LOW). Held HIGH so the GPS runs.
+                       // A LOW pulse resets the GPS: this wakes it from standby and clears a hung GPS.
+#define GPS_RST_LOW_MS   50    // How long RST is held LOW
+#define GPS_BOOT_MS      3000  // How long to wait for the GPS to answer on I2C after a reset
 
 #define GPS_STANDBY_MODE 0
 #define GPS_PERIODIC_MODE 2
-// GPS_BACKUP_MODE (1) removed: backup mode cannot be woken by an RX pulse (needs the WAKE pin or a power cycle).
+// GPS_BACKUP_MODE (1) removed: backup mode needs the WAKE pin or a power cycle to exit.
 
 // Extern variables
 extern bool   gps_exists;

@@ -1,5 +1,5 @@
 #define COPYRIGHT "Copyright [2026] [University Corporation for Atmospheric Research]"
-#define VERSION_INFO "FFS-261208"  // Feather Full Station - Release Date
+#define VERSION_INFO "FFS-261211"  // Feather Full Station - Release Date
 
 /*
   ======================================================================================================================
@@ -69,7 +69,7 @@
    SCK           SCK      SPI0 Clock                     Not on Grove            eInk SCK
    MOS           MOSI     Used by FeatherWing SD         Not on Grove            eInk MOSI
    MIS           MISO     Used by FeatherWing SD         Not on Grove            eInk MISO
-   RX0    D10    D0       GPS RX pin (GPS_RX_PIN)        Grove UART
+   RX0    D10    D0       GPS RST pin (GPS_RST_PIN)      Grove UART
    TX1    D9     D1       Connects to DIO1 for LoRaWAN   Grove UART
    io1    NC     DIO1     Connects to D1 for LoRaWAN     Not on Grove
 

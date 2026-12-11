@@ -97,13 +97,19 @@ gps.hdop.hdop() returns the Horizontal Dilution of Precision value from the GPS 
   Running feather with GPS off =  0.0364 A
   Running feather with GPS on  = ~0.0745 A
 
-GPS wake (D0 to GPS RX, GPS RST not connected):
-  Once in standby the PA1010D does not answer on I2C, so it cannot be woken over I2C. Standby ends on any
-  byte on its UART, so D0 (GPS_RX_PIN) is wired to the GPS RX pin (not WAKE) and pulsed LOW to wake it (bench tested).
-  D0 is held HIGH the rest of the time: the UART idle level, which also stops a floating RX from waking
-  the GPS by itself. The receiver keeps its satellite data, so a wake gives a hot start (about 1 s).
-  Backup mode ($PMTK225,4) is not used: it cannot be woken this way.
-  A hung GPS is recovered by the daily reboot, which power-cycles the station (DeviceReset()).
+GPS wake and recovery (D0 to GPS RST):
+  Once in standby the PA1010D does not answer on I2C, so it cannot be woken over I2C. D0 (GPS_RST_PIN)
+  is wired to the GPS RST pin and pulsed LOW (gps_reset()). A reset restarts the GPS in full power,
+  which ends standby, and also clears a GPS that has hung and is holding the I2C bus.
+  D0 is held HIGH the rest of the time so the GPS runs.
+  Earlier versions wired D0 to the GPS RX pin and woke it with an RX pulse. That cannot clear a hung GPS:
+  a GPS that hung during acquisition locked up the station (log stopped after GPS:AQUIRE).
+  Whether a reset keeps the satellite data for a hot start depends on the board's backup supply (to be confirmed).
+  Backup mode ($PMTK225,4) is not used: it needs the WAKE pin or a power cycle to exit.
+
+  Note: the SAMD Wire library waits forever if a device holds the I2C bus during a transfer. Code that is
+  stuck there cannot pulse the reset. The GPS is reset each time it is woken and whenever it stops answering,
+  so it starts each acquisition clean; the watchdog board (A0/A1) remains the recovery for a hang that still happens.
 */
 
 /*
@@ -136,15 +142,15 @@ float  gps_hdop=9999.9;
 
 /*
  * ======================================================================================================================
- * gps_rx_pulse() - Wake the PA1010D from standby. Standby ends on any byte on the GPS UART,
- *   and a LOW pulse on RX looks like a start bit.
+ * gps_reset() - Pulse the PA1010D RST pin LOW. The GPS restarts in full power: this ends standby and
+ *   clears a hung GPS (one holding the I2C bus or no longer sending data).
  * =======================================================================================================================
  */
-static void gps_rx_pulse() {
-  Output ("GPS:RX PULSE");
-  digitalWrite(GPS_RX_PIN, LOW);
-  delay(10);                          // At 9600 baud one byte is ~1 ms; 10 ms is plenty
-  digitalWrite(GPS_RX_PIN, HIGH);
+static void gps_reset() {
+  Output ("GPS:RESET");
+  digitalWrite(GPS_RST_PIN, LOW);
+  delay(GPS_RST_LOW_MS);
+  digitalWrite(GPS_RST_PIN, HIGH);
 }
 
 /*
@@ -183,7 +189,8 @@ static bool gps_send(const char *cmd) {
  * gps_wake() - 36 mA at 3.3 V during acquisition; in regular tracking it's about 28 mA
  *
  * If the GPS is still running (a failed gps_aquire() leaves it on), it is left alone so the acquisition
- * in progress is kept (#110). Otherwise it is in standby and is woken with a LOW pulse on its RX.
+ * in progress is kept (#110). Otherwise it is in standby, or running but no longer answering (hung),
+ * and is reset with a LOW pulse on its RST pin.
  * =======================================================================================================================
  */
 bool gps_wake() {
@@ -197,11 +204,11 @@ bool gps_wake() {
     return (true);
   }
 
-  // In standby: wake with a pulse on RX.
-  gps_rx_pulse();
-  if (!gps_wait_present(2000)) {
+  // In standby or hung: reset it.
+  gps_reset();
+  if (!gps_wait_present(GPS_BOOT_MS)) {
     gps_on = false;
-    Output ("GPS:WAKE NR");           // No response. The daily power-cycle reboot will recover a hung GPS.
+    Output ("GPS:WAKE NR");           // No response after a reset. The daily power-cycle reboot is the next recovery.
     return (false);
   }
 
@@ -244,7 +251,7 @@ void gps_sleep(int mode) {
     return;
   }
 
-  // Standby - under 1.0 mA. Woken by a LOW pulse on GPS RX (gps_rx_pulse()).
+  // Standby - under 1.0 mA. Woken by a LOW pulse on GPS RST (gps_reset()).
   for (int attempt = 0; attempt < 2; attempt++) {
     if (!gps_send("$PMTK161,0*28\r\n")) {
       Output ("GPS:STBY SEND ERR");
@@ -304,7 +311,7 @@ void gps_displayInfo()
 /*
  *=======================================================================================================================
  * gps_keepoff() - The GPS answers on I2C while we think it is in standby, so it is running. Put it back to
- *                 standby. In standby it does not answer on I2C. With D0 holding GPS RX HIGH this should be rare.
+ *                 standby. In standby it does not answer on I2C.
  *=======================================================================================================================
  */
 void gps_keepoff() {
@@ -493,11 +500,11 @@ bool gps_aquire() {
  */
 void gps_initialize() {
   Output("GPS:INIT");
-  pinMode(GPS_RX_PIN, OUTPUT);
-  digitalWrite(GPS_RX_PIN, HIGH);   // UART idle level; keeps GPS RX from floating
-  gps_rx_pulse();                     // Wakes the GPS if a soft reboot (SystemReset()) left it in standby
+  digitalWrite(GPS_RST_PIN, HIGH);    // Set the level before the pin becomes an output, so RST is not pulsed
+  pinMode(GPS_RST_PIN, OUTPUT);
+  gps_reset();                        // Start clean: wakes a GPS a soft reboot (SystemReset()) left in standby or hung
 
-  if (gps_wait_present(2000)) {
+  if (gps_wait_present(GPS_BOOT_MS)) {
     if (myI2CGPS.begin()) {
       gps_exists = true;
       Output("GPS:OK");
