@@ -25,7 +25,9 @@ On success the RTC is set (`GPS:AQUIRED`, `GPS->RTC Set`) and the GPS is put in 
 If no fix is obtained (`GPS:NOT AQUIRED`), the GPS is left running and the fix is tried again at the next refresh, 5 minutes later. If the time was obtained from the network instead, a GPS left running is given one more fix attempt and then put in standby either way.
 
 ## Wiring
-The GPS module connects to the i2c bus at address `0x10`. After each time fix a command puts the GPS in standby (under 1 mA instead of about 38 mA). In standby the GPS does not answer on i2c, so it is woken by a LOW pulse on its RX pin. If a GPS that should be in standby answers on i2c, it is put back in standby (`GPS KEEPOFF()`).
-- Connect the GPS **RX** pin (not the WAKE pin) to the Feather D0 pin (`GPS_RX_PIN`). D0 is held HIGH, which also keeps RX from floating and waking the GPS by itself.
-- Leave the GPS RST pin unconnected. A GPS that stops responding is recovered by the daily reboot, which power-cycles the station.
+The GPS module connects to the i2c bus at address `0x10`. After each time fix a command puts the GPS in standby (under 1 mA instead of about 38 mA). In standby the GPS does not answer on i2c, so it is woken by a LOW pulse on its RST (reset) pin (`GPS:RESET`). A reset also clears a GPS that has hung, for example one holding the i2c bus. The GPS is reset each time it is woken, when it stops answering, and at startup. If a GPS that should be in standby answers on i2c, it is put back in standby (`GPS KEEPOFF()`).
+- Connect the GPS **RST** pin to the Feather D0 pin (`GPS_RST_PIN`). D0 is held HIGH so the GPS runs, and pulsed LOW to reset it.
+- Leave the GPS RX and WAKE pins unconnected.
+- Earlier firmware wired D0 to the GPS RX pin. Move that wire to RST when installing this firmware.
+- If the station hangs inside an i2c transfer, the code cannot pulse the reset; the [watchdog board](WatchDog.md) reboots the station.
 - Do not use the GPS backup mode: it can not be woken this way.

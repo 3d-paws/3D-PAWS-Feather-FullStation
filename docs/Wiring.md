@@ -17,7 +17,7 @@ This page shows what connects to each Feather header pin. Every pin's use, the I
 | A4 | Option pin 1: rain gauge 2 or distance gauge | `OP1_PIN` | Its use is set in [Configuration](Configuration.md) |
 | A5 | Option pin 2: Voltaic battery voltage | `OP2_PIN` | See [Voltaic Battery Voltage](VoltaicBatteryVoltage.md) |
 | SCK, MOSI, MISO | SPI bus: Adalogger FeatherWing SD, eInk, on-board radio | | |
-| RX (D0) | GPS PA1010D RX pin (not WAKE) | `GPS_RX_PIN` | Pulsed LOW to wake the GPS. See [GPS Module](GPSModule.md) |
+| RX (D0) | GPS PA1010D RST pin | `GPS_RST_PIN` | Pulsed LOW to reset the GPS, which wakes it from standby and clears a hung GPS. See [GPS Module](GPSModule.md) |
 | TX (D1) | Wire to the io1 pad (LoRa DIO1) | `LORA_DIO1` | M0 LoRaWAN boards only |
 | D12 | Jumper to GND to turn on the serial console | `SCE_PIN` | See [Serial Monitor](SerialMonitor.md) |
 | D10 | Adalogger FeatherWing SD CS | `SD_FEATHERWING_CS` | |

@@ -89,7 +89,7 @@
     <text class="h" x="130" y="362" text-anchor="middle">SPI bus</text>
     <text class="s" x="130" y="382" text-anchor="middle">SD wing, eInk, radio</text>
   </g>
-  <g class="teal"><rect x="40" y="413" width="180" height="22" rx="4" stroke-width="1"/><text class="s" x="130" y="424" text-anchor="middle">GPS PA1010D RX (wake)</text></g>
+  <g class="teal"><rect x="40" y="413" width="180" height="22" rx="4" stroke-width="1"/><text class="s" x="130" y="424" text-anchor="middle">GPS PA1010D RST (reset)</text></g>
   <g class="gray"><rect x="40" y="439" width="180" height="22" rx="4" stroke-width="1"/><text class="s" x="130" y="450" text-anchor="middle">Wire to io1 (LoRa DIO1)</text></g>
 
   <!-- Right side -->

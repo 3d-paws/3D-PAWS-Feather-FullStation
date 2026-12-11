@@ -23,7 +23,7 @@ Pins for the Feather M0 / M4. The Particle column is the Particle board pin in t
 | SCK         |          | SCK     | SPI0 Clock                            | Not on Grove           | eInk SCK            |
 | MOS         |          | MOSI    | SPI0, used by FeatherWing SD          | Not on Grove           | eInk MOSI           |
 | MIS         |          | MISO    | SPI0, used by FeatherWing SD          | Not on Grove           | eInk MISO           |
-| RX0         | D10      | D0      | GPS RX pin (`GPS_RX_PIN`), wired to the PA1010D RX (not WAKE). Pulsed LOW to wake from standby. GPS RST not connected | Grove UART |                     |
+| RX0         | D10      | D0      | GPS RST pin (`GPS_RST_PIN`), wired to the PA1010D RST. Pulsed LOW to reset the GPS, which wakes it from standby and clears a hung GPS | Grove UART |                     |
 | TX1         | D9       | D1      | LoRaWAN DIO1 (`LORA_DIO1`), wire to io1 | Grove UART           |                     |
 | io1         | NC       | DIO1    | LoRaWAN radio DIO1, wire to D1        | Not on Grove           |                     |
 | BAT         |          | VBAT    | Power                                 |                        |                     |
