@@ -2,6 +2,8 @@
 [←Top](../README.md)<BR>
 > **Applies to:** All boards (Feather M0 and M4).
 
+For a drawing of what connects to each pin, see [Wiring](Wiring.md).
+
 ## Pin Definitions Table
 
 Pins for the Feather M0 / M4. The Particle column is the Particle board pin in the same header position, used when moving wiring from the Particle station.

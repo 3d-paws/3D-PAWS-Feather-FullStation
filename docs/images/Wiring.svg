@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="560" viewBox="0 0 680 560" role="img">
+  <title>FullStation Feather wiring</title>
+  <desc>Feather M0/M4 header pins and what each FullStation pin connects to: watchdog, wind and rain inputs, option pins, SPI, GPS, LoRa DIO1 jumper, serial console enable, SD and eInk chip selects, and the I2C sensor bus.</desc>
+  <style>
+    text { font-family: Arial, Helvetica, sans-serif; dominant-baseline: central; }
+    .h { font-size: 14px; font-weight: bold; }
+    .s { font-size: 12px; }
+    .pin { font-size: 12px; fill: #444441; }
+    .teal rect { fill: #E1F5EE; stroke: #0F6E56; }
+    .teal text { fill: #085041; }
+    .purple rect { fill: #EEEDFE; stroke: #534AB7; }
+    .purple text { fill: #3C3489; }
+    .gray rect { fill: #F1EFE8; stroke: #5F5E5A; }
+    .gray text { fill: #444441; }
+    .wire { stroke: #5F5E5A; stroke-width: 1; }
+  </style>
+  <rect x="0" y="0" width="680" height="560" fill="#FFFFFF"/>
+
+  <!-- Feather -->
+  <g class="gray">
+    <rect x="270" y="30" width="140" height="440" rx="8" stroke-width="1"/>
+    <text class="h" x="340" y="52" text-anchor="middle">Feather M0 / M4</text>
+  </g>
+  <g class="pin">
+    <text class="pin" x="280" y="86">RST</text>
+    <text class="pin" x="280" y="112">3V</text>
+    <text class="pin" x="280" y="138">AREF</text>
+    <text class="pin" x="280" y="164">GND</text>
+    <text class="pin" x="280" y="190">A0</text>
+    <text class="pin" x="280" y="216">A1</text>
+    <text class="pin" x="280" y="242">A2</text>
+    <text class="pin" x="280" y="268">A3</text>
+    <text class="pin" x="280" y="294">A4</text>
+    <text class="pin" x="280" y="320">A5</text>
+    <text class="pin" x="280" y="346">SCK</text>
+    <text class="pin" x="280" y="372">MOSI</text>
+    <text class="pin" x="280" y="398">MISO</text>
+    <text class="pin" x="280" y="424">RX D0</text>
+    <text class="pin" x="280" y="450">TX D1</text>
+    <text class="pin" x="400" y="86" text-anchor="end">BAT</text>
+    <text class="pin" x="400" y="112" text-anchor="end">EN</text>
+    <text class="pin" x="400" y="138" text-anchor="end">USB</text>
+    <text class="pin" x="400" y="164" text-anchor="end">D13</text>
+    <text class="pin" x="400" y="190" text-anchor="end">D12</text>
+    <text class="pin" x="400" y="216" text-anchor="end">D11</text>
+    <text class="pin" x="400" y="242" text-anchor="end">D10</text>
+    <text class="pin" x="400" y="268" text-anchor="end">D9</text>
+    <text class="pin" x="400" y="294" text-anchor="end">D6</text>
+    <text class="pin" x="400" y="320" text-anchor="end">D5</text>
+    <text class="pin" x="400" y="346" text-anchor="end">SCL</text>
+    <text class="pin" x="400" y="372" text-anchor="end">SDA</text>
+  </g>
+
+  <!-- Wires -->
+  <g class="wire">
+    <line x1="220" y1="190" x2="270" y2="190"/>
+    <line x1="220" y1="216" x2="270" y2="216"/>
+    <line x1="220" y1="242" x2="270" y2="242"/>
+    <line x1="220" y1="268" x2="270" y2="268"/>
+    <line x1="220" y1="294" x2="270" y2="294"/>
+    <line x1="220" y1="320" x2="270" y2="320"/>
+    <line x1="220" y1="346" x2="270" y2="346"/>
+    <line x1="220" y1="372" x2="270" y2="372"/>
+    <line x1="220" y1="398" x2="270" y2="398"/>
+    <line x1="220" y1="424" x2="270" y2="424"/>
+    <line x1="220" y1="450" x2="270" y2="450"/>
+    <line x1="410" y1="164" x2="450" y2="164"/>
+    <line x1="410" y1="190" x2="450" y2="190"/>
+    <line x1="410" y1="242" x2="450" y2="242"/>
+    <line x1="410" y1="268" x2="450" y2="268"/>
+    <line x1="410" y1="294" x2="450" y2="294"/>
+    <line x1="410" y1="320" x2="450" y2="320"/>
+    <line x1="410" y1="346" x2="450" y2="346"/>
+    <line x1="410" y1="372" x2="450" y2="372"/>
+  </g>
+
+  <!-- Left side -->
+  <g class="teal">
+    <rect x="40" y="180" width="180" height="46" rx="4" stroke-width="1"/>
+    <text class="h" x="130" y="195" text-anchor="middle">Watchdog</text>
+    <text class="s" x="130" y="213" text-anchor="middle">A0 trigger, A1 heartbeat</text>
+  </g>
+  <g class="teal"><rect x="40" y="231" width="180" height="22" rx="4" stroke-width="1"/><text class="s" x="130" y="242" text-anchor="middle">Anemometer (interrupt)</text></g>
+  <g class="teal"><rect x="40" y="257" width="180" height="22" rx="4" stroke-width="1"/><text class="s" x="130" y="268" text-anchor="middle">Rain gauge 1 (interrupt)</text></g>
+  <g class="teal"><rect x="40" y="283" width="180" height="22" rx="4" stroke-width="1"/><text class="s" x="130" y="294" text-anchor="middle">OP1: rain 2 / distance</text></g>
+  <g class="teal"><rect x="40" y="309" width="180" height="22" rx="4" stroke-width="1"/><text class="s" x="130" y="320" text-anchor="middle">OP2: Voltaic voltage</text></g>
+  <g class="purple">
+    <rect x="40" y="336" width="180" height="72" rx="4" stroke-width="1"/>
+    <text class="h" x="130" y="362" text-anchor="middle">SPI bus</text>
+    <text class="s" x="130" y="382" text-anchor="middle">SD wing, eInk, radio</text>
+  </g>
+  <g class="teal"><rect x="40" y="413" width="180" height="22" rx="4" stroke-width="1"/><text class="s" x="130" y="424" text-anchor="middle">GPS PA1010D RX (wake)</text></g>
+  <g class="gray"><rect x="40" y="439" width="180" height="22" rx="4" stroke-width="1"/><text class="s" x="130" y="450" text-anchor="middle">Wire to io1 (LoRa DIO1)</text></g>
+
+  <!-- Right side -->
+  <g class="gray"><rect x="450" y="153" width="190" height="22" rx="4" stroke-width="1"/><text class="s" x="545" y="164" text-anchor="middle">On-board LED</text></g>
+  <g class="gray"><rect x="450" y="179" width="190" height="22" rx="4" stroke-width="1"/><text class="s" x="545" y="190" text-anchor="middle">SCE: jumper to GND</text></g>
+  <g class="purple"><rect x="450" y="231" width="190" height="22" rx="4" stroke-width="1"/><text class="s" x="545" y="242" text-anchor="middle">SD FeatherWing CS</text></g>
+  <g class="purple"><rect x="450" y="257" width="190" height="22" rx="4" stroke-width="1"/><text class="s" x="545" y="268" text-anchor="middle">eInk CS, M0 VBAT (A7)</text></g>
+  <g class="purple"><rect x="450" y="283" width="190" height="22" rx="4" stroke-width="1"/><text class="s" x="545" y="294" text-anchor="middle">eInk SRAM CS</text></g>
+  <g class="purple"><rect x="450" y="309" width="190" height="22" rx="4" stroke-width="1"/><text class="s" x="545" y="320" text-anchor="middle">eInk DC (moved from D10)</text></g>
+  <g class="purple">
+    <rect x="450" y="336" width="190" height="124" rx="4" stroke-width="1"/>
+    <text class="h" x="545" y="354" text-anchor="middle">I2C bus</text>
+    <text class="s" x="545" y="376" text-anchor="middle">BMP390/581, SHT, HTU</text>
+    <text class="s" x="545" y="394" text-anchor="middle">MCP9808, AS5600, DS2482</text>
+    <text class="s" x="545" y="412" text-anchor="middle">TSM mux, TLW, LTR390</text>
+    <text class="s" x="545" y="430" text-anchor="middle">BH1750, PM25, RTC, EEPROM</text>
+    <text class="s" x="545" y="448" text-anchor="middle">GPS, Notecard, OLED</text>
+  </g>
+
+  <!-- Legend -->
+  <g class="teal"><rect x="40" y="494" width="14" height="14" rx="3" stroke-width="1"/><text class="s" x="60" y="501">Field sensors, inputs</text></g>
+  <g class="purple"><rect x="220" y="494" width="14" height="14" rx="3" stroke-width="1"/><text class="s" x="240" y="501">Buses, wings</text></g>
+  <g class="gray"><rect x="360" y="494" width="14" height="14" rx="3" stroke-width="1"/><text class="s" x="380" y="501">On-board, jumpers</text></g>
+  <text class="pin" x="40" y="530">Radio pins D2, D3, D4, D7, D8 are on-board, not on the headers</text>
+</svg>

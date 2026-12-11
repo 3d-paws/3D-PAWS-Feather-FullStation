@@ -8,7 +8,7 @@ Install new Feather firmware either from the SD card (on site) or through Notehu
 > **Warning:** Use the binary built for this board. Never install an M0 image on an M4, or an M4 image on an M0. The automatic checks only confirm the file was copied correctly; they do not check that it is for the right board.
 
 ## What you need
-- The firmware `.bin` for this board (M0 or M4), built from this repository or taken from `Install/` (`FullStation_US.bin`, `FullStation_EU.bin` for M0, `FullStation_M4.bin` for M4). Whether the `Install/` binaries can be used directly as `UPDATE.BIN` (to be confirmed).
+- The firmware `.bin` for this board (M0 or M4), built from this repository or taken from `Install/` (`FullStation_LWUS.bin`, `FullStation_LWEU.bin`, `FullStation_WIFI.bin` or `FullStation_M0NC.bin` for M0, `FullStation_M4NC.bin` for M4). Whether the `Install/` binaries can be used directly as `UPDATE.BIN` (to be confirmed).
 - The version string you expect after the update, for example `FFS-261208`.
 - A working SD card in the station, and steady power during the update.
 - Path A: physical access to the station and a computer to copy the file.

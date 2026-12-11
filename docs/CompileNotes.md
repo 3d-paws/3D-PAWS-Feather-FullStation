@@ -9,7 +9,15 @@ The code is provided at [Github - https://github.com/3d-paws/3D-PAWS-Feather-Ful
 - Libraries are provided in the repository's libraries/ folder and need to be copied to your Arduino's library directory.
 
 ### Prebuilt Firmware
-The Install/ folder has prebuilt firmware (FullStation_US.bin, FullStation_EU.bin, FullStation_M4.bin) and Windows install scripts (install_US.bat, install_EU.bat, install_M4.bat). See Install/README.txt. Use these if you do not need to compile.
+The Install/ folder has prebuilt firmware and a Windows installer, `install.bat`, which shows a menu of the builds and sets the correct flash offset for the board. Use these if you do not need to compile. See Install/README.txt.
+
+| File | Board | Network |
+|------|-------|---------|
+| FullStation_LWUS.bin | Feather M0 | LoRaWAN US915 |
+| FullStation_LWEU.bin | Feather M0 | LoRaWAN EU868 |
+| FullStation_WIFI.bin | Feather M0 | WiFi |
+| FullStation_M0NC.bin | Feather M0 | Notecard |
+| FullStation_M4NC.bin | Feather M4 | Notecard |
 
 ### Compile Macro Features
 In file include/features.h there is a set of macro flags that control what features are to be compiled.

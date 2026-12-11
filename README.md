@@ -31,6 +31,7 @@ Choose the hardware and connectivity option that matches your station, then star
 
 ### Hardware
 
+- [Wiring Diagram](docs/Wiring.md)
 - [Pin Mappings](docs/PinMappings.md)
 - [Watchdog Board](docs/WatchDog.md)
 - [GPS Module](docs/GPSModule.md)
